@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -419,7 +420,7 @@ fun ProfileScreen(
                 SettingsSectionCard(
                     title = "User Manual & How-To Guide",
                     description = "How to set up your digital profile, send requests, create groups & export builds",
-                    leadingIcon = Icons.Default.MenuBook,
+                    leadingIcon = Icons.AutoMirrored.Filled.MenuBook,
                     testTag = "settings_user_manual_card",
                     onClick = { viewModel.navigateTo(Screen.UserManual) }
                 )

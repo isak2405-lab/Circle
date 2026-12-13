@@ -41,7 +41,7 @@ abstract class OrbynDatabase : RoomDatabase() {
                     OrbynDatabase::class.java,
                     "orbyn_internal.db"
                 )
-                    .fallbackToDestructiveMigration()
+                    .fallbackToDestructiveMigration(dropAllTables = true)
                     .addCallback(object : Callback() {
                         override fun onCreate(db: SupportSQLiteDatabase) {
                             super.onCreate(db)
