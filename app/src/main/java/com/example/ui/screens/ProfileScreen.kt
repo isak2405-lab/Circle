@@ -49,6 +49,8 @@ fun ProfileScreen(
 
     val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
     val posts by viewModel.posts.collectAsStateWithLifecycle()
+    val circleMembersList by viewModel.circleMembers.collectAsStateWithLifecycle()
+    val friendsList by viewModel.friends.collectAsStateWithLifecycle()
     val themeConfig by viewModel.themeConfig.collectAsStateWithLifecycle()
     val highlights = viewModel.repository.profileHighlights
 
@@ -175,8 +177,8 @@ fun ProfileScreen(
                 horizontalArrangement = Arrangement.SpaceAround
             ) {
                 ProfileStatItem(count = "${posts.size}", label = "Moments")
-                ProfileStatItem(count = "14", label = "Close circle")
-                ProfileStatItem(count = "28", label = "Following")
+                ProfileStatItem(count = "${circleMembersList.size}", label = "Close circle")
+                ProfileStatItem(count = "${friendsList.size}", label = "Connected")
             }
         }
 
@@ -404,6 +406,7 @@ fun ProfileScreen(
                 val circleMembers by viewModel.circleMembers.collectAsStateWithLifecycle()
                 var showInnerCircleManager by remember { mutableStateOf(false) }
                 var showCircleFullDialog by remember { mutableStateOf(false) }
+                var showCloudHandlePrompt by remember { mutableStateOf(false) }
 
                 SettingsSectionCard(
                     title = "Inner-Circle Membership (${circleMembers.size}/12)",
@@ -411,6 +414,14 @@ fun ProfileScreen(
                     leadingIcon = Icons.Default.Groups,
                     testTag = "settings_inner_circle_card",
                     onClick = { showInnerCircleManager = true }
+                )
+
+                SettingsSectionCard(
+                    title = "User Manual & How-To Guide",
+                    description = "How to set up your digital profile, send requests, create groups & export builds",
+                    leadingIcon = Icons.Default.MenuBook,
+                    testTag = "settings_user_manual_card",
+                    onClick = { viewModel.navigateTo(Screen.UserManual) }
                 )
 
                 if (showInnerCircleManager) {
@@ -480,6 +491,9 @@ fun ProfileScreen(
                                     if (circleMembers.size >= 12) {
                                         showInnerCircleManager = false
                                         showCircleFullDialog = true
+                                    } else if (viewModel.isCloudSyncEnabled) {
+                                        showInnerCircleManager = false
+                                        showCloudHandlePrompt = true
                                     } else {
                                         val newId = "u_${System.currentTimeMillis()}"
                                         val newMember = User(
@@ -502,12 +516,58 @@ fun ProfileScreen(
                                     contentColor = colorScheme.onPrimary
                                 )
                             ) {
-                                Text("Add Member")
+                                Text(if (viewModel.isCloudSyncEnabled) "Invite by @handle" else "Add Member")
                             }
                         },
                         dismissButton = {
                             TextButton(onClick = { showInnerCircleManager = false }) {
                                 Text("Close", color = colors.secondaryText)
+                            }
+                        }
+                    )
+                }
+
+                if (showCloudHandlePrompt) {
+                    var inviteHandle by remember { mutableStateOf("") }
+                    AlertDialog(
+                        onDismissRequest = { showCloudHandlePrompt = false },
+                        containerColor = colors.cardSurface,
+                        title = { Text("Invite by @handle", color = colors.primaryText, fontWeight = FontWeight.Bold) },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    "Enter your friend's ORBYN @handle to send a live Circle Request.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.secondaryText
+                                )
+                                OutlinedTextField(
+                                    value = inviteHandle,
+                                    onValueChange = { inviteHandle = it },
+                                    label = { Text("@handle") },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        },
+                        confirmButton = {
+                            Button(
+                                onClick = {
+                                    viewModel.sendCircleRequestByHandle(inviteHandle)
+                                    showCloudHandlePrompt = false
+                                },
+                                enabled = inviteHandle.trim().removePrefix("@").isNotBlank(),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = colorScheme.primary,
+                                    contentColor = colorScheme.onPrimary
+                                )
+                            ) {
+                                Text("Send Request")
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showCloudHandlePrompt = false }) {
+                                Text("Cancel", color = colors.secondaryText)
                             }
                         }
                     )

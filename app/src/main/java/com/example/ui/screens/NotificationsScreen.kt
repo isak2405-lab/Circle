@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import com.example.data.model.CircleRequestStatus
 import com.example.data.model.NotificationItem
 import com.example.data.model.NotificationType
 import com.example.ui.CircleViewModel
@@ -31,6 +32,7 @@ fun NotificationsScreen(
 ) {
     val colors = OrbynTheme.colors
     val notifications by viewModel.notifications.collectAsStateWithLifecycle()
+    val requests by viewModel.circleRequests.collectAsStateWithLifecycle()
 
     Column(
         modifier = modifier
@@ -73,7 +75,21 @@ fun NotificationsScreen(
             contentPadding = PaddingValues(bottom = 90.dp)
         ) {
             items(notifications, key = { it.id }) { notif ->
-                NotificationRow(notif = notif)
+                val matchingReq = if (notif.type == NotificationType.CIRCLE_REQUEST) {
+                    requests.firstOrNull {
+                        it.user.id == notif.user.id && it.status == CircleRequestStatus.PENDING_INCOMING
+                    }
+                } else null
+
+                NotificationRow(
+                    notif = notif,
+                    onAcceptRequest = if (matchingReq != null) {
+                        { viewModel.acceptCircleRequest(matchingReq.id) }
+                    } else null,
+                    onDeclineRequest = if (matchingReq != null) {
+                        { viewModel.declineCircleRequest(matchingReq.id) }
+                    } else null
+                )
                 HorizontalDivider(
                     color = colors.divider,
                     thickness = 0.5.dp,
@@ -85,8 +101,13 @@ fun NotificationsScreen(
 }
 
 @Composable
-private fun NotificationRow(notif: NotificationItem) {
+private fun NotificationRow(
+    notif: NotificationItem,
+    onAcceptRequest: (() -> Unit)? = null,
+    onDeclineRequest: (() -> Unit)? = null
+) {
     val colors = OrbynTheme.colors
+    val colorScheme = MaterialTheme.colorScheme
 
     Row(
         modifier = Modifier
@@ -105,7 +126,6 @@ private fun NotificationRow(notif: NotificationItem) {
                     .clip(CircleShape)
             )
 
-            // Micro reaction / type badge
             val badgeEmoji = when (notif.type) {
                 NotificationType.REACTION_HEART -> "❤️"
                 NotificationType.REACTION_LAUGH -> "😂"
@@ -113,6 +133,7 @@ private fun NotificationRow(notif: NotificationItem) {
                 NotificationType.COMMENT -> "💬"
                 NotificationType.NEW_CIRCLE_FRIEND -> "🟢"
                 NotificationType.STORY_MENTION -> "✨"
+                NotificationType.CIRCLE_REQUEST -> "👋"
             }
 
             Surface(
@@ -144,6 +165,32 @@ private fun NotificationRow(notif: NotificationItem) {
                 style = MaterialTheme.typography.labelSmall,
                 color = colors.secondaryText
             )
+            if (onAcceptRequest != null && onDeclineRequest != null) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = onAcceptRequest,
+                        shape = RoundedCornerShape(8.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colorScheme.primary,
+                            contentColor = colorScheme.onPrimary
+                        ),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        modifier = Modifier.height(32.dp)
+                    ) {
+                        Text("Accept", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    OutlinedButton(
+                        onClick = onDeclineRequest,
+                        shape = RoundedCornerShape(8.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, colors.divider),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        modifier = Modifier.height(32.dp)
+                    ) {
+                        Text("Decline", fontSize = 11.sp, color = colors.secondaryText)
+                    }
+                }
+            }
         }
 
         // Post preview thumbnail or Close Circle action

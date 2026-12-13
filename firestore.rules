@@ -1,0 +1,322 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_.-]+$');
+    }
+
+    function isValidHandle(handle) {
+      return handle is string && handle.size() >= 2 && handle.size() <= 32 && handle.matches('^[a-z0-9_.-]+$');
+    }
+
+    function isNonEmptyString(val, maxLen) {
+      return val is string && val.size() >= 1 && val.size() <= maxLen;
+    }
+
+    function isBoundedString(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isValidTimestamp(field) {
+      return incoming()[field] is timestamp && incoming()[field] <= request.time;
+    }
+
+    function hasOnlyAllowedFields(allowedKeys) {
+      return incoming().keys().hasOnly(allowedKeys);
+    }
+
+    function isValidHandleDoc(handle) {
+      return hasOnlyAllowedFields([
+          'uid', 'name', 'username', 'avatarUrl', 'bio', 'createdAt', 'updatedAt'
+        ])
+        && isNonEmptyString(incoming().uid, 128)
+        && isNonEmptyString(incoming().name, 60)
+        && incoming().username == handle
+        && isBoundedString(incoming().avatarUrl, 600)
+        && isBoundedString(incoming().bio, 240);
+    }
+
+    function isValidUserDoc(userId) {
+      return hasOnlyAllowedFields([
+          'uid', 'name', 'username', 'avatarUrl', 'bio', 'statusText',
+          'circleMemberUids', 'streakCount', 'createdAt', 'updatedAt'
+        ])
+        && incoming().uid == userId
+        && isNonEmptyString(incoming().name, 60)
+        && isValidHandle(incoming().username)
+        && isBoundedString(incoming().avatarUrl, 600)
+        && isBoundedString(incoming().bio, 240)
+        && isBoundedString(incoming().statusText, 120)
+        && incoming().circleMemberUids is list
+        && incoming().circleMemberUids.size() <= 12
+        && incoming().streakCount is int
+        && incoming().streakCount >= 0
+        && incoming().streakCount <= 100000;
+    }
+
+    function isValidCircleRequestCreate() {
+      return hasOnlyAllowedFields([
+          'fromUid', 'fromName', 'fromUsername', 'fromAvatarUrl',
+          'toUid', 'toName', 'toUsername', 'toAvatarUrl',
+          'status', 'note', 'participantUids', 'createdAt', 'updatedAt'
+        ])
+        && incoming().fromUid == request.auth.uid
+        && isNonEmptyString(incoming().toUid, 128)
+        && incoming().toUid != request.auth.uid
+        && incoming().status == 'PENDING'
+        && isNonEmptyString(incoming().fromName, 60)
+        && isValidHandle(incoming().fromUsername)
+        && isBoundedString(incoming().fromAvatarUrl, 600)
+        && isNonEmptyString(incoming().toName, 60)
+        && isValidHandle(incoming().toUsername)
+        && isBoundedString(incoming().toAvatarUrl, 600)
+        && isBoundedString(incoming().note, 200)
+        && incoming().participantUids is list
+        && incoming().participantUids.size() == 2
+        && incoming().fromUid in incoming().participantUids
+        && incoming().toUid in incoming().participantUids
+        && isValidTimestamp('createdAt')
+        && isValidTimestamp('updatedAt');
+    }
+
+    function isValidCircleRequestUpdate() {
+      return existing().toUid == request.auth.uid
+        && existing().status == 'PENDING'
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+        && incoming().status in ['ACCEPTED', 'DECLINED']
+        && isValidTimestamp('updatedAt');
+    }
+
+    function isValidConversationDoc() {
+      return hasOnlyAllowedFields([
+          'groupChat', 'groupName', 'groupEmoji', 'creatorUid',
+          'memberUids', 'memberNames', 'memberUsernames', 'memberAvatars',
+          'lastMessage', 'createdAt', 'updatedAt'
+        ])
+        && incoming().groupChat is bool
+        && isBoundedString(incoming().groupName, 60)
+        && isBoundedString(incoming().groupEmoji, 12)
+        && isNonEmptyString(incoming().creatorUid, 128)
+        && incoming().memberUids is list
+        && incoming().memberUids.size() >= 2
+        && incoming().memberUids.size() <= 13
+        && request.auth.uid in incoming().memberUids
+        && incoming().memberNames is map
+        && incoming().memberNames.size() <= 13
+        && incoming().memberUsernames is map
+        && incoming().memberUsernames.size() <= 13
+        && incoming().memberAvatars is map
+        && incoming().memberAvatars.size() <= 13
+        && isBoundedString(incoming().lastMessage, 300);
+    }
+
+    function isValidMessageCreate() {
+      return hasOnlyAllowedFields([
+          'senderUid', 'senderName', 'text', 'mediaUrl',
+          'voiceNote', 'voiceDurationSec', 'memberUids', 'createdAt'
+        ])
+        && incoming().senderUid == request.auth.uid
+        && isNonEmptyString(incoming().senderName, 60)
+        && isBoundedString(incoming().text, 1000)
+        && isBoundedString(incoming().mediaUrl, 600)
+        && incoming().voiceNote is bool
+        && incoming().voiceDurationSec is int
+        && incoming().voiceDurationSec >= 0
+        && incoming().voiceDurationSec <= 600
+        && incoming().memberUids is list
+        && incoming().memberUids.size() >= 2
+        && incoming().memberUids.size() <= 13
+        && request.auth.uid in incoming().memberUids
+        && isValidTimestamp('createdAt');
+    }
+
+    function isValidPostDoc() {
+      return hasOnlyAllowedFields([
+          'authorUid', 'authorName', 'authorUsername', 'authorAvatarUrl',
+          'type', 'mediaUrl', 'thoughtText', 'thoughtGradientIndex',
+          'filterName', 'caption', 'location', 'closeFriendsOnly',
+          'visibleToUids', 'reactions', 'createdAt', 'updatedAt'
+        ])
+        && isNonEmptyString(incoming().authorUid, 128)
+        && isNonEmptyString(incoming().authorName, 60)
+        && isValidHandle(incoming().authorUsername)
+        && isBoundedString(incoming().authorAvatarUrl, 600)
+        && incoming().type in ['PHOTO', 'VIDEO', 'THOUGHT']
+        && isBoundedString(incoming().mediaUrl, 600)
+        && isBoundedString(incoming().thoughtText, 500)
+        && incoming().thoughtGradientIndex is int
+        && incoming().thoughtGradientIndex >= 0
+        && incoming().thoughtGradientIndex <= 10
+        && isBoundedString(incoming().filterName, 40)
+        && isBoundedString(incoming().caption, 500)
+        && isBoundedString(incoming().location, 80)
+        && incoming().closeFriendsOnly is bool
+        && incoming().visibleToUids is list
+        && incoming().visibleToUids.size() >= 1
+        && incoming().visibleToUids.size() <= 13
+        && incoming().authorUid in incoming().visibleToUids
+        && incoming().reactions is map
+        && incoming().reactions.size() <= 13;
+    }
+
+    function isValidCommentCreate() {
+      return hasOnlyAllowedFields([
+          'authorUid', 'authorName', 'authorUsername', 'authorAvatarUrl',
+          'text', 'visibleToUids', 'createdAt'
+        ])
+        && incoming().authorUid == request.auth.uid
+        && isNonEmptyString(incoming().authorName, 60)
+        && isValidHandle(incoming().authorUsername)
+        && isBoundedString(incoming().authorAvatarUrl, 600)
+        && isNonEmptyString(incoming().text, 500)
+        && incoming().visibleToUids is list
+        && incoming().visibleToUids.size() >= 1
+        && incoming().visibleToUids.size() <= 13
+        && request.auth.uid in incoming().visibleToUids
+        && isValidTimestamp('createdAt');
+    }
+
+    // ===============================================================
+    // Collections
+    // ===============================================================
+
+    match /handles/{handle} {
+      allow get: if isSignedIn() && isValidHandle(handle);
+      allow list: if false;
+      allow create: if isSignedIn()
+        && isValidHandle(handle)
+        && isValidHandleDoc(handle)
+        && incoming().uid == request.auth.uid
+        && isValidTimestamp('createdAt')
+        && isValidTimestamp('updatedAt');
+      allow update: if isSignedIn()
+        && isValidHandle(handle)
+        && existing().uid == request.auth.uid
+        && isValidHandleDoc(handle)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && isValidTimestamp('updatedAt');
+      allow delete: if isSignedIn() && existing().uid == request.auth.uid;
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) || (isSignedIn() && request.auth.uid in existing().circleMemberUids);
+      allow list: if isSignedIn() && (request.auth.uid == userId || request.auth.uid in resource.data.circleMemberUids);
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserDoc(userId)
+        && isValidTimestamp('createdAt')
+        && isValidTimestamp('updatedAt');
+      allow update: if isOwner(userId)
+        && isValidUserDoc(userId)
+        && incoming().createdAt == existing().createdAt
+        && isValidTimestamp('updatedAt');
+      allow delete: if isOwner(userId);
+    }
+
+    match /circle_requests/{requestId} {
+      allow get: if isSignedIn() && request.auth.uid in existing().participantUids;
+      allow list: if isSignedIn() && request.auth.uid in resource.data.participantUids;
+      allow create: if isSignedIn()
+        && isValidId(requestId)
+        && isValidCircleRequestCreate();
+      allow update: if isSignedIn() && isValidCircleRequestUpdate();
+      allow delete: if isSignedIn() && request.auth.uid in existing().participantUids;
+    }
+
+    match /conversations/{conversationId} {
+      allow get: if isSignedIn() && request.auth.uid in existing().memberUids;
+      allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+      allow create: if isSignedIn()
+        && isValidId(conversationId)
+        && isValidConversationDoc()
+        && incoming().creatorUid == request.auth.uid
+        && isValidTimestamp('createdAt')
+        && isValidTimestamp('updatedAt');
+      allow update: if isSignedIn()
+        && request.auth.uid in existing().memberUids
+        && isValidConversationDoc()
+        && incoming().creatorUid == existing().creatorUid
+        && incoming().createdAt == existing().createdAt
+        && isValidTimestamp('updatedAt');
+      allow delete: if isSignedIn() && existing().creatorUid == request.auth.uid;
+
+      match /messages/{messageId} {
+        allow get: if isSignedIn() && request.auth.uid in existing().memberUids;
+        allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+        allow create: if isSignedIn()
+          && isValidId(messageId)
+          && isValidMessageCreate();
+        allow update: if false;
+        allow delete: if isSignedIn() && existing().senderUid == request.auth.uid;
+      }
+    }
+
+    match /posts/{postId} {
+      allow get: if isSignedIn() && request.auth.uid in existing().visibleToUids;
+      allow list: if isSignedIn() && request.auth.uid in resource.data.visibleToUids;
+      allow create: if isSignedIn()
+        && isValidId(postId)
+        && isValidPostDoc()
+        && incoming().authorUid == request.auth.uid
+        && isValidTimestamp('createdAt')
+        && isValidTimestamp('updatedAt');
+      allow update: if isSignedIn()
+        && request.auth.uid in existing().visibleToUids
+        && (
+          (
+            existing().authorUid == request.auth.uid
+            && isValidPostDoc()
+            && incoming().authorUid == existing().authorUid
+            && incoming().createdAt == existing().createdAt
+            && isValidTimestamp('updatedAt')
+          )
+          ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['reactions', 'updatedAt'])
+            && incoming().reactions is map
+            && incoming().reactions.size() <= 13
+            && isValidTimestamp('updatedAt')
+          )
+        );
+      allow delete: if isSignedIn() && existing().authorUid == request.auth.uid;
+
+      match /comments/{commentId} {
+        allow get: if isSignedIn() && request.auth.uid in existing().visibleToUids;
+        allow list: if isSignedIn() && request.auth.uid in resource.data.visibleToUids;
+        allow create: if isSignedIn()
+          && isValidId(commentId)
+          && isValidCommentCreate();
+        allow update: if false;
+        allow delete: if isSignedIn() && existing().authorUid == request.auth.uid;
+      }
+    }
+
+    // Default deny for everything else
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

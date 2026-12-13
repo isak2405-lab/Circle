@@ -162,6 +162,7 @@ fun SupportFaqScreen(
             if (selectedTab == 0) {
                 Column(modifier = Modifier.fillMaxSize()) {
                     val quickTopics = listOf(
+                        "How to Send Requests & Create Groups?" to "How do I send a circle request or create a group chat?",
                         "Why can't my family download on Play Store?" to "Why can't my wife or friends download the app on Google Play due to age restriction?",
                         "Strict Invite-Only Circle" to "Can interactions in the app be limited to invited friends only?",
                         "Military-Grade E2EE" to "How does End-to-End Encryption and Safety Keys work?",
@@ -226,6 +227,7 @@ fun SupportFaqScreen(
                                     when (actionType) {
                                         "SECURITY_VAULT" -> viewModel.navigateTo(Screen.SecurityVault)
                                         "PROFILE" -> viewModel.navigateTo(Screen.Profile)
+                                        "USER_MANUAL" -> viewModel.navigateTo(Screen.UserManual)
                                         "FAQ" -> selectedTab = 1
                                     }
                                 }
@@ -396,6 +398,36 @@ fun SupportFaqScreen(
                                 colors = CardDefaults.cardColors(containerColor = colors.selectedContainer),
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .clickable { viewModel.navigateTo(Screen.UserManual) }
+                                    .testTag("faq_open_user_manual_card")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.MenuBook,
+                                        contentDescription = null,
+                                        tint = colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Text(
+                                        text = "Open Full ORBYN User Manual (Requests, Groups & Digital Build) ➔",
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            color = colors.onSelectedContainer,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Card(
+                                shape = RoundedCornerShape(16.dp),
+                                colors = CardDefaults.cardColors(containerColor = colors.cardSurface),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, colors.divider),
+                                modifier = Modifier
+                                    .fillMaxWidth()
                                     .clickable { selectedTab = 0 }
                             ) {
                                 Row(
@@ -412,7 +444,7 @@ fun SupportFaqScreen(
                                     Text(
                                         text = "Didn't find your answer? Chat live with Orbit Support Bot ➔",
                                         style = MaterialTheme.typography.labelMedium.copy(
-                                            color = colors.onSelectedContainer,
+                                            color = colors.primaryText,
                                             fontWeight = FontWeight.SemiBold
                                         )
                                     )

@@ -102,7 +102,8 @@ data class ChatMessage(
     val voiceDurationSec: Int = 0,
     val timestamp: String = "Now",
     val isRead: Boolean = true,
-    val reaction: String? = null
+    val reaction: String? = null,
+    val senderName: String? = null
 )
 
 data class Conversation(
@@ -111,7 +112,25 @@ data class Conversation(
     val lastMessage: String,
     val timestamp: String,
     val unreadCount: Int = 0,
-    val messages: List<ChatMessage> = emptyList()
+    val messages: List<ChatMessage> = emptyList(),
+    val isGroup: Boolean = false,
+    val groupName: String? = null,
+    val groupEmoji: String = "🟣",
+    val participants: List<User> = listOf(friend)
+)
+
+enum class CircleRequestStatus {
+    PENDING_INCOMING,
+    PENDING_OUTGOING,
+    ACCEPTED
+}
+
+data class CircleRequest(
+    val id: String,
+    val user: User,
+    val status: CircleRequestStatus,
+    val timestamp: String,
+    val note: String = ""
 )
 
 enum class NotificationType {
@@ -120,7 +139,8 @@ enum class NotificationType {
     REACTION_FIRE,
     COMMENT,
     NEW_CIRCLE_FRIEND,
-    STORY_MENTION
+    STORY_MENTION,
+    CIRCLE_REQUEST
 }
 
 data class NotificationItem(

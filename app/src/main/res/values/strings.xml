@@ -7,4 +7,11 @@
     <string name="live_preview_section_title">LIVE PREVIEW</string>
     <string name="apply_theme_button">Save &amp; Apply</string>
     <string name="reset_default_theme">Reset default</string>
+    <string name="user_manual_title">User Manual &amp; Guide</string>
+    <string name="user_manual_desc">Step-by-step guide for profiles, requests, groups, moments &amp; builds</string>
+    <string name="new_group_title">Create Circle Group</string>
+    <string name="send_request_title">Send Circle Request</string>
+    <string name="continue_with_google">Continue with Google</string>
+    <string name="google_signin_subtitle">Sign in once with your Google account to sync your 12-person Close Circle, @handle requests, and group chats across devices.</string>
+    <string name="cloud_sync_active">Live Cloud Sync</string>
 </resources>

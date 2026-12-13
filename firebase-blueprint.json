@@ -1,0 +1,175 @@
+{
+  "entities": {
+    "HandleDirectoryEntry": {
+      "title": "HandleDirectoryEntry",
+      "description": "Public handle lookup document mapping an @handle to a user's UID and public circle card (no PII).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Firebase Auth UID of the handle owner." },
+        "name": { "type": "string", "description": "Display name." },
+        "username": { "type": "string", "description": "Lowercase @handle without leading @." },
+        "avatarUrl": { "type": "string", "description": "Public avatar image URL." },
+        "bio": { "type": "string", "description": "Short user bio." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "name", "username", "avatarUrl", "bio", "createdAt", "updatedAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user's profile and bounded 12-member close circle UIDs.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "name": { "type": "string" },
+        "username": { "type": "string" },
+        "avatarUrl": { "type": "string" },
+        "bio": { "type": "string" },
+        "statusText": { "type": "string" },
+        "circleMemberUids": { "type": "array", "items": { "type": "string" } },
+        "streakCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "name", "username", "avatarUrl", "bio", "statusText", "circleMemberUids", "streakCount", "createdAt", "updatedAt"]
+    },
+    "CircleRequestDoc": {
+      "title": "CircleRequestDoc",
+      "description": "Cross-user Close Circle invitation between two UIDs.",
+      "type": "object",
+      "properties": {
+        "fromUid": { "type": "string" },
+        "fromName": { "type": "string" },
+        "fromUsername": { "type": "string" },
+        "fromAvatarUrl": { "type": "string" },
+        "toUid": { "type": "string" },
+        "toName": { "type": "string" },
+        "toUsername": { "type": "string" },
+        "toAvatarUrl": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "ACCEPTED", "DECLINED"] },
+        "note": { "type": "string" },
+        "participantUids": { "type": "array", "items": { "type": "string" } },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "fromUid", "fromName", "fromUsername", "fromAvatarUrl",
+        "toUid", "toName", "toUsername", "toAvatarUrl",
+        "status", "note", "participantUids", "createdAt", "updatedAt"
+      ]
+    },
+    "ConversationDoc": {
+      "title": "ConversationDoc",
+      "description": "1-on-1 DM or multi-member Circle Group conversation.",
+      "type": "object",
+      "properties": {
+        "groupChat": { "type": "boolean" },
+        "groupName": { "type": "string" },
+        "groupEmoji": { "type": "string" },
+        "creatorUid": { "type": "string" },
+        "memberUids": { "type": "array", "items": { "type": "string" } },
+        "memberNames": { "type": "object" },
+        "memberUsernames": { "type": "object" },
+        "memberAvatars": { "type": "object" },
+        "lastMessage": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "groupChat", "groupName", "groupEmoji", "creatorUid",
+        "memberUids", "memberNames", "memberUsernames", "memberAvatars",
+        "lastMessage", "createdAt", "updatedAt"
+      ]
+    },
+    "ChatMessageDoc": {
+      "title": "ChatMessageDoc",
+      "description": "Message inside a conversation with denormalized memberUids for rule parity.",
+      "type": "object",
+      "properties": {
+        "senderUid": { "type": "string" },
+        "senderName": { "type": "string" },
+        "text": { "type": "string" },
+        "mediaUrl": { "type": "string" },
+        "voiceNote": { "type": "boolean" },
+        "voiceDurationSec": { "type": "integer" },
+        "memberUids": { "type": "array", "items": { "type": "string" } },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderUid", "senderName", "text", "mediaUrl", "voiceNote", "voiceDurationSec", "memberUids", "createdAt"]
+    },
+    "PostDoc": {
+      "title": "PostDoc",
+      "description": "Close Circle moment (photo, video, or thought) visible to visibleToUids.",
+      "type": "object",
+      "properties": {
+        "authorUid": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorUsername": { "type": "string" },
+        "authorAvatarUrl": { "type": "string" },
+        "type": { "type": "string", "enum": ["PHOTO", "VIDEO", "THOUGHT"] },
+        "mediaUrl": { "type": "string" },
+        "thoughtText": { "type": "string" },
+        "thoughtGradientIndex": { "type": "integer" },
+        "filterName": { "type": "string" },
+        "caption": { "type": "string" },
+        "location": { "type": "string" },
+        "closeFriendsOnly": { "type": "boolean" },
+        "visibleToUids": { "type": "array", "items": { "type": "string" } },
+        "reactions": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "authorUid", "authorName", "authorUsername", "authorAvatarUrl",
+        "type", "mediaUrl", "thoughtText", "thoughtGradientIndex",
+        "filterName", "caption", "location", "closeFriendsOnly",
+        "visibleToUids", "reactions", "createdAt", "updatedAt"
+      ]
+    },
+    "CommentDoc": {
+      "title": "CommentDoc",
+      "description": "Comment on a circle moment with denormalized visibleToUids.",
+      "type": "object",
+      "properties": {
+        "authorUid": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorUsername": { "type": "string" },
+        "authorAvatarUrl": { "type": "string" },
+        "text": { "type": "string" },
+        "visibleToUids": { "type": "array", "items": { "type": "string" } },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorUid", "authorName", "authorUsername", "authorAvatarUrl", "text", "visibleToUids", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/handles/{handle}": {
+      "schema": { "$ref": "#/entities/HandleDirectoryEntry" },
+      "description": "Handle lookup directory; get-only for signed-in users, owner-write."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profile and bounded 12-member circle UIDs."
+    },
+    "/circle_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/CircleRequestDoc" },
+      "description": "Cross-user circle requests scoped by participantUids."
+    },
+    "/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/ConversationDoc" },
+      "description": "1-on-1 DMs and Circle Group Chats scoped by memberUids."
+    },
+    "/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessageDoc" },
+      "description": "Messages scoped by denormalized memberUids."
+    },
+    "/posts/{postId}": {
+      "schema": { "$ref": "#/entities/PostDoc" },
+      "description": "Shared moments scoped by visibleToUids."
+    },
+    "/posts/{postId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/CommentDoc" },
+      "description": "Comments scoped by denormalized visibleToUids."
+    }
+  }
+}

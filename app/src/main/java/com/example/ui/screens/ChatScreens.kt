@@ -45,6 +45,9 @@ fun ChatListScreen(
     val colors = OrbynTheme.colors
     val colorScheme = MaterialTheme.colorScheme
     val conversations by viewModel.conversations.collectAsStateWithLifecycle()
+    val circleMembers by viewModel.circleMembers.collectAsStateWithLifecycle()
+    val friends by viewModel.friends.collectAsStateWithLifecycle()
+    var showCreateGroupDialog by remember { mutableStateOf(false) }
 
     Scaffold(
         containerColor = colors.canvas,
@@ -69,6 +72,31 @@ fun ChatListScreen(
                         )
                     }
                 },
+                actions = {
+                    FilledTonalButton(
+                        onClick = { showCreateGroupDialog = true },
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = colors.selectedContainer,
+                            contentColor = colors.onSelectedContainer
+                        ),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .padding(end = 10.dp)
+                            .testTag("create_group_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.GroupAdd,
+                            contentDescription = "New Group",
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "New Group",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
+                        )
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = colors.cardSurface
                 )
@@ -81,33 +109,84 @@ fun ChatListScreen(
                 .padding(innerPadding)
                 .testTag("chat_conversations_list")
         ) {
+            if (conversations.isEmpty()) {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = colors.cardSurface,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, colors.divider),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(20.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = "Your Circle Chats",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = colors.primaryText
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Send a Circle Request by @handle in Explore → People to connect 1-on-1, or tap New Group above once your circle members join.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.secondaryText
+                            )
+                        }
+                    }
+                }
+            }
             items(conversations, key = { it.id }) { conv ->
+                val displayName = if (conv.isGroup) {
+                    conv.groupName ?: "Circle Group"
+                } else {
+                    conv.friend.name
+                }
+
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { onOpenChat(conv.id) }
                         .padding(horizontal = 20.dp, vertical = 12.dp)
-                        .testTag("conversation_item_${conv.friend.username}"),
+                        .testTag(
+                            if (conv.isGroup) "group_conversation_item_${conv.id}"
+                            else "conversation_item_${conv.friend.username}"
+                        ),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(modifier = Modifier.size(54.dp)) {
-                        AsyncImage(
-                            model = conv.friend.avatarUrl,
-                            contentDescription = conv.friend.name,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .clip(CircleShape)
-                        )
-                        if (conv.friend.isOnline) {
+                        if (conv.isGroup) {
                             Box(
                                 modifier = Modifier
-                                    .size(14.dp)
+                                    .fillMaxSize()
                                     .clip(CircleShape)
-                                    .background(colors.closeFriendsAccent)
-                                    .border(2.dp, colors.cardSurface, CircleShape)
-                                    .align(Alignment.BottomEnd)
+                                    .background(colors.selectedContainer)
+                                    .border(1.5.dp, colorScheme.primary.copy(alpha = 0.4f), CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(text = conv.groupEmoji, fontSize = 22.sp)
+                            }
+                        } else {
+                            AsyncImage(
+                                model = conv.friend.avatarUrl,
+                                contentDescription = conv.friend.name,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(CircleShape)
                             )
+                            if (conv.friend.isOnline) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(14.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.closeFriendsAccent)
+                                        .border(2.dp, colors.cardSurface, CircleShape)
+                                        .align(Alignment.BottomEnd)
+                                )
+                            }
                         }
                     }
 
@@ -119,13 +198,38 @@ fun ChatListScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = conv.friend.name,
-                                style = MaterialTheme.typography.titleMedium.copy(
-                                    fontWeight = if (conv.unreadCount > 0) FontWeight.Bold else FontWeight.SemiBold
-                                ),
-                                color = colors.primaryText
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = displayName,
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontWeight = if (conv.unreadCount > 0) FontWeight.Bold else FontWeight.SemiBold
+                                    ),
+                                    color = colors.primaryText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (conv.isGroup) {
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = colors.selectedContainer
+                                    ) {
+                                        Text(
+                                            text = "${conv.participants.size + 1} members",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontSize = 9.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = colors.onSelectedContainer
+                                            ),
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = conv.timestamp,
                                 style = MaterialTheme.typography.labelSmall,
@@ -178,6 +282,170 @@ fun ChatListScreen(
             }
         }
     }
+
+    if (showCreateGroupDialog) {
+        val selectableFriends = remember(circleMembers, friends) {
+            (circleMembers + friends).distinctBy { it.id }
+        }
+        var groupName by remember { mutableStateOf("") }
+        var selectedEmoji by remember { mutableStateOf("🟣") }
+        var selectedMemberIds by remember {
+            mutableStateOf(circleMembers.take(2).map { it.id }.toSet())
+        }
+        val groupEmojis = listOf("🟣", "🎞️", "☕️", "🎧", "✨", "🌿")
+
+        AlertDialog(
+            onDismissRequest = { showCreateGroupDialog = false },
+            containerColor = colors.cardSurface,
+            title = {
+                Text(
+                    text = "Create Circle Group",
+                    fontWeight = FontWeight.Bold,
+                    color = colors.primaryText
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 380.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "Pick an icon",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = colors.secondaryText
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        groupEmojis.forEach { emoji ->
+                            val isSelected = selectedEmoji == emoji
+                            Surface(
+                                shape = CircleShape,
+                                color = if (isSelected) colorScheme.primary else colors.elevatedSurface,
+                                border = androidx.compose.foundation.BorderStroke(
+                                    1.dp,
+                                    if (isSelected) colorScheme.primary else colors.divider
+                                ),
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clickable { selectedEmoji = emoji }
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(text = emoji, fontSize = 16.sp)
+                                }
+                            }
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = groupName,
+                        onValueChange = { groupName = it },
+                        label = { Text("Group Name") },
+                        placeholder = { Text("e.g. Sunday Coffee Crew") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("create_group_name_input"),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = colors.primaryText,
+                            unfocusedTextColor = colors.primaryText,
+                            focusedBorderColor = colorScheme.primary,
+                            unfocusedBorderColor = colors.divider,
+                            cursorColor = colorScheme.primary
+                        )
+                    )
+
+                    Text(
+                        text = "Select Circle Members (${selectedMemberIds.size} selected)",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = colors.secondaryText
+                    )
+
+                    selectableFriends.forEach { friend ->
+                        val isChecked = friend.id in selectedMemberIds
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (isChecked) colors.selectedContainer.copy(alpha = 0.55f) else colors.elevatedSurface)
+                                .clickable {
+                                    selectedMemberIds = if (isChecked) {
+                                        selectedMemberIds - friend.id
+                                    } else {
+                                        selectedMemberIds + friend.id
+                                    }
+                                }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            AsyncImage(
+                                model = friend.avatarUrl,
+                                contentDescription = friend.name,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = friend.name,
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = colors.primaryText
+                                )
+                                Text(
+                                    text = "@${friend.username}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.secondaryText
+                                )
+                            }
+                            Checkbox(
+                                checked = isChecked,
+                                onCheckedChange = { checked ->
+                                    selectedMemberIds = if (checked) {
+                                        selectedMemberIds + friend.id
+                                    } else {
+                                        selectedMemberIds - friend.id
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.createGroupChat(
+                            groupName = groupName,
+                            groupEmoji = selectedEmoji,
+                            memberIds = selectedMemberIds.toList()
+                        ) { result ->
+                            result.onSuccess { createdId ->
+                                showCreateGroupDialog = false
+                                onOpenChat(createdId)
+                            }
+                        }
+                    },
+                    enabled = groupName.trim().isNotEmpty() && selectedMemberIds.isNotEmpty(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colorScheme.primary,
+                        contentColor = colorScheme.onPrimary
+                    ),
+                    modifier = Modifier.testTag("confirm_create_group_button")
+                ) {
+                    Text("Create Group", fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCreateGroupDialog = false }) {
+                    Text("Cancel", color = colors.secondaryText)
+                }
+            }
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -192,9 +460,14 @@ fun ChatDetailScreen(
     val colors = OrbynTheme.colors
     val colorScheme = MaterialTheme.colorScheme
 
+    val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
     val conversations by viewModel.conversations.collectAsStateWithLifecycle()
     val playingVoiceId by viewModel.playingVoiceNoteId.collectAsStateWithLifecycle()
     val conv = conversations.find { it.id == conversationId }
+
+    LaunchedEffect(conversationId) {
+        viewModel.setActiveConversation(conversationId)
+    }
 
     if (conv == null) {
         LaunchedEffect(Unit) { onBack() }
@@ -203,6 +476,7 @@ fun ChatDetailScreen(
 
     var messageInput by remember { mutableStateOf("") }
     var chatWarning by remember { mutableStateOf<String?>(null) }
+    var showGroupMembersDialog by remember { mutableStateOf(false) }
 
     Scaffold(
         containerColor = colors.canvas,
@@ -211,35 +485,49 @@ fun ChatDetailScreen(
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(modifier = Modifier.size(36.dp)) {
-                            AsyncImage(
-                                model = conv.friend.avatarUrl,
-                                contentDescription = conv.friend.name,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .clip(CircleShape)
-                            )
-                            if (conv.friend.isOnline) {
+                            if (conv.isGroup) {
                                 Box(
                                     modifier = Modifier
-                                        .size(10.dp)
+                                        .fillMaxSize()
                                         .clip(CircleShape)
-                                        .background(colors.closeFriendsAccent)
-                                        .align(Alignment.BottomEnd)
+                                        .background(colors.selectedContainer),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(text = conv.groupEmoji, fontSize = 18.sp)
+                                }
+                            } else {
+                                AsyncImage(
+                                    model = conv.friend.avatarUrl,
+                                    contentDescription = conv.friend.name,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clip(CircleShape)
                                 )
+                                if (conv.friend.isOnline) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(10.dp)
+                                            .clip(CircleShape)
+                                            .background(colors.closeFriendsAccent)
+                                            .align(Alignment.BottomEnd)
+                                    )
+                                }
                             }
                         }
                         Spacer(modifier = Modifier.width(10.dp))
                         Column {
                             Text(
-                                text = conv.friend.name,
+                                text = if (conv.isGroup) (conv.groupName ?: "Circle Group") else conv.friend.name,
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                 color = colors.primaryText
                             )
                             Text(
-                                text = if (conv.friend.isOnline) "Active in circle" else "Offline",
+                                text = if (conv.isGroup) {
+                                    "${conv.participants.size + 1} members in circle"
+                                } else if (conv.friend.isOnline) "Active in circle" else "Offline",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (conv.friend.isOnline) colors.closeFriendsAccent else colors.secondaryText
+                                color = if (conv.isGroup || conv.friend.isOnline) colors.closeFriendsAccent else colors.secondaryText
                             )
                         }
                     }
@@ -257,6 +545,19 @@ fun ChatDetailScreen(
                     }
                 },
                 actions = {
+                    if (conv.isGroup) {
+                        IconButton(
+                            onClick = { showGroupMembersDialog = true },
+                            modifier = Modifier.testTag("chat_group_members_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Group,
+                                contentDescription = "Group Members",
+                                tint = colorScheme.primary,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+                    }
                     IconButton(
                         onClick = { viewModel.navigateTo(Screen.SecurityVault) },
                         modifier = Modifier.testTag("chat_security_button")
@@ -286,10 +587,11 @@ fun ChatDetailScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 items(conv.messages, key = { it.id }) { msg ->
-                    val isMe = msg.senderId == "u_me"
+                    val isMe = msg.senderId == currentUser.id || msg.senderId == "u_me"
                     ChatBubble(
                         message = msg,
                         isMe = isMe,
+                        showSenderName = conv.isGroup && !isMe,
                         isPlayingVoice = playingVoiceId == msg.id,
                         onPlayVoice = { viewModel.togglePlayVoiceNote(msg.id) }
                     )
@@ -373,7 +675,7 @@ fun ChatDetailScreen(
                         onValueChange = { messageInput = it },
                         placeholder = {
                             Text(
-                                "Message ${conv.friend.name.split(" ")[0]}...",
+                                if (conv.isGroup) "Message ${conv.groupName ?: "group"}..." else "Message ${conv.friend.name.split(" ")[0]}...",
                                 fontSize = 14.sp,
                                 color = colors.placeholderText
                             )
@@ -531,6 +833,106 @@ fun ChatDetailScreen(
                         }
                     )
                 }
+                if (showGroupMembersDialog && conv.isGroup) {
+                    val allFriends by viewModel.friends.collectAsStateWithLifecycle()
+                    val availableToAdd = allFriends.filter { f ->
+                        conv.participants.none { it.id == f.id }
+                    }
+
+                    AlertDialog(
+                        onDismissRequest = { showGroupMembersDialog = false },
+                        containerColor = colors.cardSurface,
+                        title = {
+                            Text(
+                                text = "${conv.groupEmoji} ${conv.groupName ?: "Group"} Members",
+                                fontWeight = FontWeight.Bold,
+                                color = colors.primaryText
+                            )
+                        },
+                        text = {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 320.dp)
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "ACTIVE PARTICIPANTS (${conv.participants.size + 1})",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = colors.secondaryText
+                                )
+                                conv.participants.forEach { member ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(colors.elevatedSurface)
+                                            .padding(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        AsyncImage(
+                                            model = member.avatarUrl,
+                                            contentDescription = member.name,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.size(30.dp).clip(CircleShape)
+                                        )
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(member.name, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = colors.primaryText)
+                                            Text("@${member.username}", style = MaterialTheme.typography.labelSmall, color = colors.secondaryText)
+                                        }
+                                        if (conv.participants.size > 1) {
+                                            TextButton(onClick = { viewModel.removeMemberFromGroup(conv.id, member.id) }) {
+                                                Text("Remove", color = colorScheme.error, fontSize = 11.sp)
+                                            }
+                                        }
+                                    }
+                                }
+                                if (availableToAdd.isNotEmpty()) {
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(
+                                        text = "ADD FROM CIRCLE",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = colors.secondaryText
+                                    )
+                                    availableToAdd.forEach { friend ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(colors.cardSurface)
+                                                .padding(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            AsyncImage(
+                                                model = friend.avatarUrl,
+                                                contentDescription = friend.name,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.size(28.dp).clip(CircleShape)
+                                            )
+                                            Spacer(modifier = Modifier.width(10.dp))
+                                            Text(
+                                                text = friend.name,
+                                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                                color = colors.primaryText,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            TextButton(onClick = { viewModel.addMemberToGroup(conv.id, friend) }) {
+                                                Text("+ Add", color = colorScheme.primary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(onClick = { showGroupMembersDialog = false }) {
+                                Text("Done", color = colorScheme.primary, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    )
+                }
             }
         }
     }
@@ -540,6 +942,7 @@ fun ChatDetailScreen(
 fun ChatBubble(
     message: ChatMessage,
     isMe: Boolean,
+    showSenderName: Boolean = false,
     isPlayingVoice: Boolean,
     onPlayVoice: () -> Unit
 ) {
@@ -550,6 +953,17 @@ fun ChatBubble(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = if (isMe) Alignment.End else Alignment.Start
     ) {
+        if (showSenderName && !message.senderName.isNullOrBlank()) {
+            Text(
+                text = message.senderName,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colorScheme.primary
+                ),
+                modifier = Modifier.padding(start = 6.dp, bottom = 2.dp)
+            )
+        }
         Surface(
             shape = RoundedCornerShape(
                 topStart = 18.dp,

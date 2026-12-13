@@ -6,35 +6,57 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.data.local.ThemePreferencesRepository
+import com.example.data.remote.OrbynCloudRepository
 import com.example.ui.CircleViewModel
 import com.example.ui.Screen
 import com.example.ui.components.CircleBottomBar
 import com.example.ui.screens.*
 import com.example.ui.theme.CircleTheme
+import com.example.ui.theme.OrbynTheme
+import com.example.ui.theme.ThemeConfig
+
+sealed interface AuthGateState {
+    data object Loading : AuthGateState
+    data object SignedOut : AuthGateState
+    data class SignedIn(val uid: String) : AuthGateState
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            val viewModel: CircleViewModel = viewModel(
-                factory = CircleViewModel.provideFactory(LocalContext.current)
-            )
-            val themeConfig by viewModel.themeConfig.collectAsStateWithLifecycle()
+            val appContext = LocalContext.current.applicationContext
+            val themeStore = remember(appContext) { ThemePreferencesRepository(appContext) }
+            val cloudRepository = remember(appContext) { OrbynCloudRepository(appContext) }
+
+            val themeConfig by themeStore.themeConfig.collectAsStateWithLifecycle(initialValue = ThemeConfig())
             val isDark = themeConfig.resolveDarkTheme(isSystemInDarkTheme())
 
             DisposableEffect(isDark) {
@@ -53,8 +75,61 @@ class MainActivity : ComponentActivity() {
                 onDispose {}
             }
 
+            val authState by produceState<AuthGateState>(initialValue = AuthGateState.Loading, cloudRepository) {
+                cloudRepository.authStateFlow().collect { firebaseUser ->
+                    value = if (firebaseUser == null) {
+                        AuthGateState.SignedOut
+                    } else {
+                        AuthGateState.SignedIn(firebaseUser.uid)
+                    }
+                }
+            }
+
             CircleTheme(themeConfig = themeConfig) {
-                CircleApp(viewModel = viewModel)
+                when (val state = authState) {
+                    AuthGateState.Loading -> {
+                        val colors = OrbynTheme.colors
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(colors.canvas),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Text(
+                                    text = "Entering ORBYN...",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = colors.secondaryText
+                                )
+                            }
+                        }
+                    }
+
+                    AuthGateState.SignedOut -> {
+                        AuthScreen(cloudRepository = cloudRepository)
+                    }
+
+                    is AuthGateState.SignedIn -> {
+                        key(state.uid) {
+                            val viewModel: CircleViewModel = viewModel(
+                                key = state.uid,
+                                factory = CircleViewModel.provideFactory(
+                                    context = appContext,
+                                    cloudRepository = cloudRepository,
+                                    themeStore = themeStore
+                                )
+                            )
+                            LaunchedEffect(state.uid) {
+                                cloudRepository.auth.currentUser?.let { fbUser ->
+                                    cloudRepository.ensureUserBootstrap(fbUser)
+                                }
+                            }
+                            CircleApp(viewModel = viewModel)
+                        }
+                    }
+                }
             }
         }
     }
@@ -140,7 +215,10 @@ fun CircleApp(
                     ChatDetailScreen(
                         conversationId = screen.conversationId,
                         viewModel = viewModel,
-                        onBack = { viewModel.navigateBack() }
+                        onBack = {
+                            viewModel.setActiveConversation(null)
+                            viewModel.navigateBack()
+                        }
                     )
                 }
                 is Screen.SecurityVault -> {
@@ -151,6 +229,12 @@ fun CircleApp(
                 }
                 is Screen.AppearanceThemes -> {
                     AppearanceThemesScreen(
+                        viewModel = viewModel,
+                        onBack = { viewModel.navigateBack() }
+                    )
+                }
+                is Screen.UserManual -> {
+                    UserManualScreen(
                         viewModel = viewModel,
                         onBack = { viewModel.navigateBack() }
                     )

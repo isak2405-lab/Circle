@@ -77,14 +77,23 @@ class CircleRepository(
         val isCloseFriendsOnly: Boolean = false
     )
 
-    // Users in close circle
+    // Users in close circle & discoverable network
     private val friendsList = listOf(
         User("u_1", "Maya Lin", "mayalin", "https://images.unsplash.com/photo-1517841905240-472988babdf9?w=400&auto=format&fit=crop&q=80", "capturing small moments", isCloseFriend = true, isOnline = true, statusText = "🥐 baking sourdough"),
         User("u_2", "Leo Chen", "leochen", "https://images.unsplash.com/photo-1539571696357-5a69c17a67c6?w=400&auto=format&fit=crop&q=80", "brooklyn based // sound designer", isCloseFriend = true, isOnline = true, statusText = "🎛️ in the studio"),
         User("u_3", "Elena Rostova", "elenar", "https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=400&auto=format&fit=crop&q=80", "architecture & espresso", isCloseFriend = true, isOnline = false, statusText = "reading Calvino"),
         User("u_4", "Sam Rivera", "samriv", "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=400&auto=format&fit=crop&q=80", "climbing rocks & writing poetry", isCloseFriend = false, isOnline = true, statusText = "🧗 bouldering"),
-        User("u_5", "Kai Tanaka", "kaitanaka", "https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=400&auto=format&fit=crop&q=80", "tokyo / berlin", isCloseFriend = true, isOnline = false, statusText = "✈️ transit")
+        User("u_5", "Kai Tanaka", "kaitanaka", "https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=400&auto=format&fit=crop&q=80", "tokyo / berlin", isCloseFriend = true, isOnline = false, statusText = "✈️ transit"),
+        User("u_6", "Nora Park", "norapark", "https://images.unsplash.com/photo-1524504388940-b1c1722653e1?w=400&auto=format&fit=crop&q=80", "matcha, ceramics & weekend markets", isCloseFriend = false, isOnline = true, statusText = "🍵 afternoon tea"),
+        User("u_7", "Liam Patel", "liamp", "https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?w=400&auto=format&fit=crop&q=80", "analog film & midnight cycling", isCloseFriend = false, isOnline = false, statusText = "🚲 exploring")
     )
+
+    private val _friends = MutableStateFlow(friendsList)
+    val friends: StateFlow<List<User>> = _friends.asStateFlow()
+
+    // Circle Friend Requests (Incoming & Outgoing)
+    private val _circleRequests = MutableStateFlow<List<CircleRequest>>(emptyList())
+    val circleRequests: StateFlow<List<CircleRequest>> = _circleRequests.asStateFlow()
 
     // Stories Tray
     private val _stories = MutableStateFlow<List<UserStory>>(emptyList())
@@ -94,7 +103,7 @@ class CircleRepository(
     private val _posts = MutableStateFlow<List<Post>>(emptyList())
     val posts: StateFlow<List<Post>> = _posts.asStateFlow()
 
-    // Conversations / DMs
+    // Conversations / DMs & Group Chats
     private val _conversations = MutableStateFlow<List<Conversation>>(emptyList())
     val conversations: StateFlow<List<Conversation>> = _conversations.asStateFlow()
 
@@ -116,12 +125,23 @@ class CircleRepository(
     fun addCircleMember(user: User): Boolean {
         if (_circleMembers.value.size >= 12) return false
         if (_circleMembers.value.any { it.id == user.id }) return true
-        _circleMembers.update { it + user }
+        val closeUser = user.copy(isCloseFriend = true)
+        _circleMembers.update { it + closeUser }
+        _friends.update { list ->
+            if (list.any { it.id == user.id }) {
+                list.map { if (it.id == user.id) closeUser else it }
+            } else {
+                list + closeUser
+            }
+        }
         return true
     }
 
     fun removeCircleMember(userId: String) {
         _circleMembers.update { list -> list.filter { it.id != userId } }
+        _friends.update { list ->
+            list.map { if (it.id == userId) it.copy(isCloseFriend = false) else it }
+        }
     }
 
     // Memories Time Capsule
@@ -380,7 +400,18 @@ class CircleRepository(
             )
         )
 
-        // Sample Conversations
+        // Sample Circle Requests
+        _circleRequests.value = listOf(
+            CircleRequest(
+                id = "req_1",
+                user = friendsList[3], // Sam Rivera
+                status = CircleRequestStatus.PENDING_INCOMING,
+                timestamp = "15m ago",
+                note = "Would love to join your close circle!"
+            )
+        )
+
+        // Sample Conversations (1-on-1 & Group Chat)
         _conversations.value = listOf(
             Conversation(
                 id = "conv_1",
@@ -394,6 +425,22 @@ class CircleRepository(
                     ChatMessage("m_3", friendsList[0].id, null, null, true, 14, "10:22 AM", true),
                     ChatMessage("m_4", "u_me", "haha totally agree", null, false, 0, "10:25 AM", true),
                     ChatMessage("m_5", friendsList[0].id, "are we still meeting for matcha at 4?", null, false, 0, "10:45 AM", false)
+                )
+            ),
+            Conversation(
+                id = "conv_group_1",
+                friend = friendsList[0],
+                lastMessage = "Elena: bringing my 35mm camera on Saturday!",
+                timestamp = "42m ago",
+                unreadCount = 1,
+                isGroup = true,
+                groupName = "Weekend Film Club",
+                groupEmoji = "🎞️",
+                participants = listOf(friendsList[0], friendsList[1], friendsList[2]),
+                messages = listOf(
+                    ChatMessage("mg_1", friendsList[0].id, "anyone down for a sunset photo walk this Saturday?", timestamp = "10:05 AM", isRead = true, senderName = "Maya Lin"),
+                    ChatMessage("mg_2", friendsList[1].id, "yes!! I can bring portable mics too", timestamp = "10:12 AM", isRead = true, senderName = "Leo Chen"),
+                    ChatMessage("mg_3", friendsList[2].id, "bringing my 35mm camera on Saturday!", timestamp = "10:18 AM", isRead = false, senderName = "Elena Rostova")
                 )
             ),
             Conversation(
@@ -423,6 +470,13 @@ class CircleRepository(
 
         // Sample Notifications
         _notifications.value = listOf(
+            NotificationItem(
+                id = "notif_req_1",
+                user = friendsList[3],
+                type = NotificationType.CIRCLE_REQUEST,
+                text = "sent you a Close Circle request",
+                timestamp = "15m ago"
+            ),
             NotificationItem(
                 id = "notif_1",
                 user = friendsList[0],
@@ -718,18 +772,30 @@ class CircleRepository(
             "heading out now, see you in 10!",
             "omg haha you're so right 😂"
         )
+        val replyingUser = if (conv.isGroup && conv.participants.isNotEmpty()) {
+            conv.participants.random()
+        } else {
+            conv.friend
+        }
+        val replyText = replyTemplates.random()
         val reply = ChatMessage(
             id = "m_${System.currentTimeMillis()}",
-            senderId = conv.friend.id,
-            text = replyTemplates.random(),
+            senderId = replyingUser.id,
+            text = replyText,
             timestamp = "Just now",
-            isRead = false
+            isRead = false,
+            senderName = if (conv.isGroup) replyingUser.name else null
         )
+        val summaryText = if (conv.isGroup) {
+            "${replyingUser.name.split(" ").first()}: $replyText"
+        } else {
+            replyText
+        }
         _conversations.update { convList ->
             convList.map { c ->
                 if (c.id == conversationId) {
                     c.copy(
-                        lastMessage = reply.text ?: "",
+                        lastMessage = summaryText,
                         timestamp = "Just now",
                         messages = c.messages + reply
                     )
@@ -752,6 +818,189 @@ class CircleRepository(
                         isRead = reply.isRead
                     )
                 )
+            }
+        }
+    }
+
+    // Circle Requests: Send, Cancel, Accept, Decline
+    fun sendCircleRequest(user: User, note: String = "") {
+        val alreadyMember = _circleMembers.value.any { it.id == user.id }
+        val alreadyPending = _circleRequests.value.any {
+            it.user.id == user.id && it.status != CircleRequestStatus.ACCEPTED
+        }
+        if (alreadyMember || alreadyPending) return
+
+        val req = CircleRequest(
+            id = "req_${System.currentTimeMillis()}_${user.id}",
+            user = user,
+            status = CircleRequestStatus.PENDING_OUTGOING,
+            timestamp = "Just now",
+            note = note.trim()
+        )
+        _circleRequests.update { listOf(req) + it }
+    }
+
+    fun sendCircleRequestByHandle(rawHandle: String, displayName: String? = null, note: String = ""): Boolean {
+        val cleanHandle = rawHandle.trim().removePrefix("@").lowercase()
+        if (cleanHandle.isBlank()) return false
+
+        val existingUser = _friends.value.firstOrNull { it.username.equals(cleanHandle, ignoreCase = true) }
+        val targetUser = existingUser ?: User(
+            id = "u_req_${System.currentTimeMillis()}",
+            name = displayName?.trim()?.ifBlank { null }
+                ?: cleanHandle.replaceFirstChar { it.uppercase() },
+            username = cleanHandle,
+            avatarUrl = "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=400&auto=format&fit=crop&q=80",
+            bio = "Invited to your circle",
+            isCloseFriend = false,
+            isOnline = false
+        )
+
+        if (existingUser == null) {
+            _friends.update { listOf(targetUser) + it }
+        }
+        sendCircleRequest(targetUser, note)
+        return true
+    }
+
+    fun cancelCircleRequest(requestId: String) {
+        _circleRequests.update { list -> list.filterNot { it.id == requestId } }
+    }
+
+    fun cancelCircleRequestForUser(userId: String) {
+        _circleRequests.update { list ->
+            list.filterNot { it.user.id == userId && it.status == CircleRequestStatus.PENDING_OUTGOING }
+        }
+    }
+
+    fun acceptCircleRequest(requestId: String): Boolean {
+        val req = _circleRequests.value.firstOrNull { it.id == requestId } ?: return false
+        val added = addCircleMember(req.user)
+        if (!added) return false
+
+        _circleRequests.update { list -> list.filterNot { it.id == requestId } }
+        val acceptedUser = req.user.copy(isCloseFriend = true)
+
+        // Ensure a 1-on-1 conversation exists for messaging
+        if (_conversations.value.none { !it.isGroup && it.friend.id == acceptedUser.id }) {
+            val newConv = Conversation(
+                id = "conv_${acceptedUser.id}",
+                friend = acceptedUser,
+                lastMessage = "Connected in your Close Circle",
+                timestamp = "Just now",
+                unreadCount = 0,
+                messages = listOf(
+                    ChatMessage(
+                        id = "m_conn_${System.currentTimeMillis()}",
+                        senderId = acceptedUser.id,
+                        text = "Hey! Happy to be in your close circle on ORBYN ✨",
+                        timestamp = "Just now",
+                        isRead = true
+                    )
+                )
+            )
+            _conversations.update { listOf(newConv) + it }
+        }
+
+        // Update notifications
+        _notifications.update { list ->
+            val filtered = list.filterNot {
+                it.type == NotificationType.CIRCLE_REQUEST && it.user.id == acceptedUser.id
+            }
+            val newNotif = NotificationItem(
+                id = "notif_acc_${System.currentTimeMillis()}",
+                user = acceptedUser,
+                type = NotificationType.NEW_CIRCLE_FRIEND,
+                text = "joined your Close Circle 🟢",
+                timestamp = "Just now"
+            )
+            listOf(newNotif) + filtered
+        }
+        return true
+    }
+
+    fun declineCircleRequest(requestId: String) {
+        val req = _circleRequests.value.firstOrNull { it.id == requestId }
+        _circleRequests.update { list -> list.filterNot { it.id == requestId } }
+        if (req != null) {
+            _notifications.update { list ->
+                list.filterNot { it.type == NotificationType.CIRCLE_REQUEST && it.user.id == req.user.id }
+            }
+        }
+    }
+
+    // Group Chat Creation & Membership
+    fun createGroupConversation(
+        groupName: String,
+        groupEmoji: String = "🟣",
+        memberIds: List<String>
+    ): Conversation? {
+        val cleanName = groupName.trim()
+        if (cleanName.isBlank()) return null
+
+        val allKnownUsers = (_circleMembers.value + _friends.value).distinctBy { it.id }
+        val selectedMembers = allKnownUsers.filter { it.id in memberIds }.take(12)
+        if (selectedMembers.isEmpty()) return null
+
+        val convId = "conv_group_${System.currentTimeMillis()}"
+        val introMsg = ChatMessage(
+            id = "mg_init_${System.currentTimeMillis()}",
+            senderId = "u_me",
+            text = "Created group \"$cleanName\" with ${selectedMembers.size} circle friends",
+            timestamp = "Just now",
+            isRead = true,
+            senderName = _currentUser.value.name
+        )
+        val groupConv = Conversation(
+            id = convId,
+            friend = selectedMembers.first(),
+            lastMessage = introMsg.text ?: "",
+            timestamp = "Just now",
+            unreadCount = 0,
+            messages = listOf(introMsg),
+            isGroup = true,
+            groupName = cleanName,
+            groupEmoji = groupEmoji.ifBlank { "🟣" },
+            participants = selectedMembers
+        )
+        _conversations.update { listOf(groupConv) + it }
+
+        database?.let { db ->
+            repositoryScope.launch {
+                db.messageDao().insertMessage(
+                    MessageEntity(
+                        id = introMsg.id,
+                        conversationId = convId,
+                        senderId = introMsg.senderId,
+                        text = introMsg.text,
+                        mediaUrl = null,
+                        isVoiceNote = false,
+                        voiceDurationSec = 0,
+                        timestamp = introMsg.timestamp,
+                        isRead = true
+                    )
+                )
+            }
+        }
+        return groupConv
+    }
+
+    fun addMemberToGroup(conversationId: String, user: User) {
+        _conversations.update { list ->
+            list.map { conv ->
+                if (conv.id == conversationId && conv.isGroup && conv.participants.none { it.id == user.id }) {
+                    conv.copy(participants = conv.participants + user)
+                } else conv
+            }
+        }
+    }
+
+    fun removeMemberFromGroup(conversationId: String, userId: String) {
+        _conversations.update { list ->
+            list.map { conv ->
+                if (conv.id == conversationId && conv.isGroup && conv.participants.size > 1) {
+                    conv.copy(participants = conv.participants.filterNot { it.id == userId })
+                } else conv
             }
         }
     }
@@ -801,7 +1050,7 @@ class CircleRepository(
         _isAuthenticated.value = false
     }
 
-    fun getFriends(): List<User> = friendsList
+    fun getFriends(): List<User> = _friends.value
 
     // Security Controls
     fun updateSecuritySettings(newSettings: SecuritySettings) {

@@ -42,9 +42,15 @@ fun ExploreScreen(
 
     val searchQuery by viewModel.exploreSearchQuery.collectAsStateWithLifecycle()
     val selectedTag by viewModel.selectedExploreTag.collectAsStateWithLifecycle()
-    val friends = remember { viewModel.getFriends() }
+    val friends by viewModel.friends.collectAsStateWithLifecycle()
+    val circleMembers by viewModel.circleMembers.collectAsStateWithLifecycle()
+    val circleRequests by viewModel.circleRequests.collectAsStateWithLifecycle()
+    val cloudBannerMessage by viewModel.cloudBannerMessage.collectAsStateWithLifecycle()
 
     var selectedTab by remember { mutableIntStateOf(0) } // 0: Moments, 1: People
+    var showInviteDialog by remember { mutableStateOf(false) }
+    var showCircleFullAlert by remember { mutableStateOf(false) }
+    var requestFeedback by remember { mutableStateOf<String?>(null) }
 
     val dailyTags = listOf(
         "#filmphotography",
@@ -76,6 +82,10 @@ fun ExploreScreen(
         if (searchQuery.isBlank()) friends else friends.filter {
             it.name.contains(searchQuery, ignoreCase = true) || it.username.contains(searchQuery, ignoreCase = true)
         }
+    }
+
+    val incomingRequests = remember(circleRequests) {
+        circleRequests.filter { it.status == com.example.data.model.CircleRequestStatus.PENDING_INCOMING }
     }
 
     Column(
@@ -134,9 +144,13 @@ fun ExploreScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            listOf("Moments", "People").forEachIndexed { index, title ->
+            listOf(
+                "Moments",
+                if (incomingRequests.isNotEmpty()) "People (${incomingRequests.size})" else "People"
+            ).forEachIndexed { index, title ->
                 val isSelected = selectedTab == index
                 Surface(
                     shape = RoundedCornerShape(10.dp),
@@ -157,40 +171,61 @@ fun ExploreScreen(
                     )
                 }
             }
-        }
 
-        Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.weight(1f))
 
-        // Daily Tag Chips
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            items(dailyTags) { tag ->
-                val isSelected = selectedTag == tag
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (isSelected) colorScheme.primary else colors.selectedContainer,
-                    modifier = Modifier
-                        .clickable {
-                            if (isSelected) viewModel.selectExploreTag(null) else viewModel.selectExploreTag(tag)
-                        }
-                        .testTag("explore_tag_$tag")
+            if (selectedTab == 1) {
+                FilledTonalButton(
+                    onClick = { showInviteDialog = true },
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = colorScheme.primary,
+                        contentColor = colorScheme.onPrimary
+                    ),
+                    modifier = Modifier.testTag("send_request_handle_button")
                 ) {
                     Text(
-                        text = tag,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 12.sp,
-                            color = if (isSelected) colorScheme.onPrimary else colors.onSelectedContainer
-                        ),
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        text = "+ @Handle",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
                     )
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Daily Tag Chips (Moments tab)
+        if (selectedTab == 0) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(dailyTags) { tag ->
+                    val isSelected = selectedTag == tag
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isSelected) colorScheme.primary else colors.selectedContainer,
+                        modifier = Modifier
+                            .clickable {
+                                if (isSelected) viewModel.selectExploreTag(null) else viewModel.selectExploreTag(tag)
+                            }
+                            .testTag("explore_tag_$tag")
+                    ) {
+                        Text(
+                            text = tag,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 12.sp,
+                                color = if (isSelected) colorScheme.onPrimary else colors.onSelectedContainer
+                            ),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+        }
 
         // Tab Content
         if (selectedTab == 0) {
@@ -270,15 +305,179 @@ fun ExploreScreen(
                 }
             }
         } else {
-            // Friendly Compact Person Rows
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
                     .testTag("explore_people_list"),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 90.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                items(filteredPeople) { person ->
+                val activeBanner = cloudBannerMessage ?: requestFeedback
+                if (activeBanner != null) {
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = colors.selectedContainer,
+                            border = androidx.compose.foundation.BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.3f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = activeBanner,
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        color = colors.onSelectedContainer,
+                                        fontWeight = FontWeight.Medium
+                                    ),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(onClick = {
+                                    requestFeedback = null
+                                    viewModel.clearCloudBanner()
+                                }) {
+                                    Text("Dismiss", color = colorScheme.primary, fontSize = 11.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Incoming Requests section
+                if (incomingRequests.isNotEmpty()) {
+                    item {
+                        Text(
+                            text = "INCOMING CIRCLE REQUESTS (${incomingRequests.size})",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.Bold,
+                                color = colors.secondaryText,
+                                letterSpacing = 0.8.sp
+                            ),
+                            modifier = Modifier.padding(top = 4.dp)
+                        )
+                    }
+
+                    items(incomingRequests, key = { it.id }) { req ->
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = colors.selectedContainer.copy(alpha = 0.55f),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("incoming_request_${req.user.username}")
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    AsyncImage(
+                                        model = req.user.avatarUrl,
+                                        contentDescription = req.user.name,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .clip(CircleShape)
+                                    )
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = req.user.name,
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = colors.primaryText
+                                        )
+                                        Text(
+                                            text = "@${req.user.username} • ${req.timestamp}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = colors.secondaryText
+                                        )
+                                        if (req.note.isNotBlank()) {
+                                            Text(
+                                                text = "\"${req.note}\"",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = colors.onSelectedContainer
+                                            )
+                                        }
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Button(
+                                        onClick = {
+                                            val accepted = viewModel.acceptCircleRequest(req.id)
+                                            if (accepted) {
+                                                requestFeedback = "${req.user.name} joined your Close Circle!"
+                                            } else {
+                                                showCircleFullAlert = true
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = colorScheme.primary,
+                                            contentColor = colorScheme.onPrimary
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(36.dp)
+                                            .testTag("accept_request_${req.user.username}")
+                                    ) {
+                                        Text("Accept", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            viewModel.declineCircleRequest(req.id)
+                                            requestFeedback = "Declined request from @${req.user.username}"
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = androidx.compose.foundation.BorderStroke(1.dp, colors.divider),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(36.dp)
+                                            .testTag("decline_request_${req.user.username}")
+                                    ) {
+                                        Text("Decline", fontSize = 12.sp, color = colors.secondaryText)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "PEOPLE & CLOSE CIRCLE (${circleMembers.size}/12)",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.Bold,
+                                color = colors.secondaryText,
+                                letterSpacing = 0.8.sp
+                            )
+                        )
+                        Text(
+                            text = if (viewModel.isCloudSyncEnabled) "Live Cloud Sync" else "On-device circle",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (viewModel.isCloudSyncEnabled) colorScheme.primary else colors.secondaryText
+                        )
+                    }
+                }
+
+                items(filteredPeople, key = { it.id }) { person ->
+                    val isInCircle = circleMembers.any { it.id == person.id }
+                    val outgoingReq = circleRequests.firstOrNull {
+                        it.user.id == person.id && it.status == com.example.data.model.CircleRequestStatus.PENDING_OUTGOING
+                    }
+                    val incomingReq = circleRequests.firstOrNull {
+                        it.user.id == person.id && it.status == com.example.data.model.CircleRequestStatus.PENDING_INCOMING
+                    }
+
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = colors.cardSurface,
@@ -326,26 +525,219 @@ fun ExploreScreen(
                                 }
                             }
                             Spacer(modifier = Modifier.width(8.dp))
-                            OutlinedButton(
-                                onClick = { /* Connect in Circle */ },
-                                shape = RoundedCornerShape(10.dp),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, colors.divider),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                modifier = Modifier.height(32.dp)
-                            ) {
-                                Text(
-                                    text = if (person.isCloseFriend) "In circle" else "Add",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontWeight = FontWeight.Medium,
-                                        color = if (person.isCloseFriend) colors.closeFriendsAccent else colorScheme.primary
-                                    )
-                                )
+
+                            when {
+                                isInCircle -> {
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = colors.closeFriendsContainer,
+                                        border = androidx.compose.foundation.BorderStroke(1.dp, colors.closeFriendsAccent.copy(alpha = 0.4f))
+                                    ) {
+                                        Text(
+                                            text = "In circle",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = colors.closeFriendsAccent
+                                            ),
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                }
+                                outgoingReq != null -> {
+                                    OutlinedButton(
+                                        onClick = {
+                                            viewModel.cancelCircleRequest(outgoingReq.id)
+                                            requestFeedback = "Cancelled request to @${person.username}"
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = androidx.compose.foundation.BorderStroke(1.dp, colors.divider),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        modifier = Modifier
+                                            .height(34.dp)
+                                            .testTag("cancel_request_${person.username}")
+                                    ) {
+                                        Text(
+                                            text = "Requested",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontWeight = FontWeight.Medium,
+                                                color = colors.secondaryText
+                                            )
+                                        )
+                                    }
+                                }
+                                incomingReq != null -> {
+                                    Button(
+                                        onClick = {
+                                            val ok = viewModel.acceptCircleRequest(incomingReq.id)
+                                            if (ok) requestFeedback = "${person.name} joined your Close Circle!"
+                                            else showCircleFullAlert = true
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = colorScheme.primary,
+                                            contentColor = colorScheme.onPrimary
+                                        ),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        modifier = Modifier.height(34.dp)
+                                    ) {
+                                        Text("Accept", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                                    }
+                                }
+                                else -> {
+                                    Button(
+                                        onClick = {
+                                            viewModel.sendCircleRequest(person)
+                                            requestFeedback = "Circle request sent to @${person.username}"
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = colorScheme.primary,
+                                            contentColor = colorScheme.onPrimary
+                                        ),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                        modifier = Modifier
+                                            .height(34.dp)
+                                            .testTag("send_request_${person.username}")
+                                    ) {
+                                        Text(
+                                            text = "Send Request",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
         }
+    }
+
+    if (showInviteDialog) {
+        var handleInput by remember { mutableStateOf("") }
+        var nameInput by remember { mutableStateOf("") }
+        var noteInput by remember { mutableStateOf("") }
+
+        AlertDialog(
+            onDismissRequest = { showInviteDialog = false },
+            containerColor = colors.cardSurface,
+            title = {
+                Text(
+                    "Send Circle Request",
+                    fontWeight = FontWeight.Bold,
+                    color = colors.primaryText
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Enter a friend's @handle to invite them into your private 12-person circle.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.secondaryText
+                    )
+                    OutlinedTextField(
+                        value = handleInput,
+                        onValueChange = { handleInput = it },
+                        label = { Text("Username / @handle") },
+                        placeholder = { Text("e.g. @jordan") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("invite_handle_input"),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = colors.primaryText,
+                            unfocusedTextColor = colors.primaryText,
+                            focusedBorderColor = colorScheme.primary,
+                            unfocusedBorderColor = colors.divider,
+                            cursorColor = colorScheme.primary
+                        )
+                    )
+                    OutlinedTextField(
+                        value = nameInput,
+                        onValueChange = { nameInput = it },
+                        label = { Text("Display Name (optional)") },
+                        placeholder = { Text("e.g. Jordan Lee") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = colors.primaryText,
+                            unfocusedTextColor = colors.primaryText,
+                            focusedBorderColor = colorScheme.primary,
+                            unfocusedBorderColor = colors.divider,
+                            cursorColor = colorScheme.primary
+                        )
+                    )
+                    OutlinedTextField(
+                        value = noteInput,
+                        onValueChange = { noteInput = it },
+                        label = { Text("Personal Note (optional)") },
+                        placeholder = { Text("Join my inner orbit on ORBYN!") },
+                        maxLines = 2,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = colors.primaryText,
+                            unfocusedTextColor = colors.primaryText,
+                            focusedBorderColor = colorScheme.primary,
+                            unfocusedBorderColor = colors.divider,
+                            cursorColor = colorScheme.primary
+                        )
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.sendCircleRequestByHandle(handleInput, nameInput, noteInput) { res ->
+                            res.onSuccess { msg -> requestFeedback = msg }
+                            res.onFailure { err -> requestFeedback = err.localizedMessage }
+                        }
+                        showInviteDialog = false
+                        selectedTab = 1
+                    },
+                    enabled = handleInput.trim().removePrefix("@").isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colorScheme.primary,
+                        contentColor = colorScheme.onPrimary
+                    ),
+                    modifier = Modifier.testTag("confirm_send_request_button")
+                ) {
+                    Text("Send Request", fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showInviteDialog = false }) {
+                    Text("Cancel", color = colors.secondaryText)
+                }
+            }
+        )
+    }
+
+    if (showCircleFullAlert) {
+        AlertDialog(
+            onDismissRequest = { showCircleFullAlert = false },
+            containerColor = colors.cardSurface,
+            title = { Text("Circle Full (12/12)", color = colors.primaryText, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Your Close Circle already has 12 members. Remove someone in Profile → Settings → Inner-Circle Membership before accepting new members.",
+                    color = colors.secondaryText
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = { showCircleFullAlert = false },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colorScheme.primary,
+                        contentColor = colorScheme.onPrimary
+                    )
+                ) {
+                    Text("Got it")
+                }
+            }
+        )
     }
 }
 

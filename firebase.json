@@ -1,0 +1,6 @@
+{
+  "firestore": {
+    "database": "ai-studio-android-circle-50969ce3-1fb9-47fa-bc11-a2a0fab243a7",
+    "rules": "firestore.rules"
+  }
+}
