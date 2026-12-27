@@ -2,11 +2,16 @@ package com.example.data.remote
 
 import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
+import android.util.Log
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialCustomException
+import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.GetCredentialUnsupportedException
 import androidx.credentials.exceptions.NoCredentialException
 import com.example.R
 import com.example.data.model.Conversation
@@ -20,7 +25,9 @@ import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseNetworkException
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
@@ -29,16 +36,28 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.snapshots
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+
+tailrec fun Context?.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
 
 class OrbynCloudRepository(
     private val context: Context,
@@ -48,9 +67,46 @@ class OrbynCloudRepository(
     )
 ) {
     companion object {
+        private const val TAG = "OrbynAuth"
         private const val DEFAULT_AVATAR_URL =
             "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=400&auto=format&fit=crop&q=80"
-        private val HANDLE_REGEX = Regex("^[a-z0-9_.-]{2,32}$")
+        val HANDLE_REGEX = Regex("^[a-z0-9_.-]{2,32}$")
+
+        fun sanitizeHandleInput(raw: String): String =
+            raw.lowercase()
+                .removePrefix("@")
+                .filter { ch -> ch.isLetterOrDigit() || ch == '_' || ch == '.' || ch == '-' }
+                .take(32)
+
+        fun isValidHandle(handle: String): Boolean =
+            HANDLE_REGEX.matches(handle.trim().removePrefix("@").lowercase())
+    }
+
+    private val bootstrapMutex = Mutex()
+
+    // Preserved across AuthStateListener transitions when AuthScreen unmounts right after signInWithCredential
+    @Volatile
+    private var pendingPreferredHandle: String? = null
+
+    @Volatile
+    private var pendingDisplayName: String? = null
+
+    private val _lastBootstrapNotice = MutableStateFlow<String?>(null)
+    val lastBootstrapNotice: StateFlow<String?> = _lastBootstrapNotice.asStateFlow()
+
+    private val _pendingWelcomeProfile = MutableStateFlow<UserProfileDoc?>(null)
+    val pendingWelcomeProfile: StateFlow<UserProfileDoc?> = _pendingWelcomeProfile.asStateFlow()
+
+    fun clearBootstrapNotice() {
+        _lastBootstrapNotice.value = null
+    }
+
+    fun dismissWelcomeProfile() {
+        _pendingWelcomeProfile.value = null
+    }
+
+    fun showBootstrapNotice(message: String) {
+        _lastBootstrapNotice.value = message
     }
 
     fun requireUserId(): String =
@@ -65,13 +121,65 @@ class OrbynCloudRepository(
         awaitClose { auth.removeAuthStateListener(listener) }
     }
 
-    suspend fun attemptAutoSignIn(activity: Activity): Result<FirebaseUser> {
+    private fun readWebClientId(ctx: Context): String? {
+        return try {
+            ctx.getString(R.string.default_web_client_id).takeIf { it.isNotBlank() }
+        } catch (e: Exception) {
+            Log.e(TAG, "Missing default_web_client_id resource", e)
+            null
+        }
+    }
+
+    private fun mapCredentialError(e: Exception): String {
+        val raw = e.message.orEmpty()
+        val isConfigError = raw.contains("DEVELOPER_ERROR", ignoreCase = true) ||
+            raw.contains("10:", ignoreCase = false) ||
+            raw.contains("reauth", ignoreCase = true) ||
+            raw.contains("SHA-1", ignoreCase = true) ||
+            raw.contains("configuration", ignoreCase = true) ||
+            raw.contains("28444", ignoreCase = false) ||
+            raw.contains("Cannot find a matching credential", ignoreCase = true)
+
+        return when {
+            e is GetCredentialCancellationException ->
+                if (isConfigError) {
+                    "We couldn't verify this app with Google. If you installed from Google Play, please make sure the Play App Signing SHA-1 is added in Firebase Console."
+                } else {
+                    "Sign-in was closed. Tap Continue with Google whenever you're ready."
+                }
+            e is NoCredentialException ->
+                "No Google account was found on this phone. Please add one in your device Settings, then try again."
+            e is GetCredentialUnsupportedException ->
+                "Google Sign-In isn't available on this device right now. Please make sure Google Play Services is up to date."
+            e is FirebaseNetworkException ->
+                "No internet connection. Please check your Wi-Fi or mobile data and try again."
+            e is FirebaseAuthException ->
+                "We couldn't sign you in right now. Please try again in a moment."
+            isConfigError ->
+                "We couldn't verify this app with Google. If you installed from Google Play, please make sure the Play App Signing SHA-1 is added in Firebase Console."
+            e is GetCredentialCustomException ->
+                "Something went wrong with Google Sign-In. Please try again."
+            e is GetCredentialException ->
+                e.errorMessage?.toString()?.takeIf { it.isNotBlank() }
+                    ?: "We couldn't finish signing you in. Please try again."
+            else ->
+                e.localizedMessage?.takeIf { it.isNotBlank() }
+                    ?: "We couldn't finish signing you in. Please try again."
+        }
+    }
+
+    suspend fun attemptAutoSignIn(context: Context): Result<FirebaseUser> {
+        val activity = context.findActivity()
+            ?: return Result.failure(IllegalStateException("Unable to access the active screen for Google Sign-In."))
+        val webClientId = readWebClientId(activity)
+            ?: return Result.failure(IllegalStateException("Google Sign-In is not configured (missing default_web_client_id)."))
+
         return try {
             val credentialManager = CredentialManager.create(activity)
             val googleIdOption = GetGoogleIdOption.Builder()
                 .setFilterByAuthorizedAccounts(true)
                 .setAutoSelectEnabled(true)
-                .setServerClientId(activity.getString(R.string.default_web_client_id))
+                .setServerClientId(webClientId)
                 .build()
             val request = GetCredentialRequest.Builder()
                 .addCredentialOption(googleIdOption)
@@ -85,30 +193,52 @@ class OrbynCloudRepository(
                 val firebaseCred = GoogleAuthProvider.getCredential(googleCred.idToken, null)
                 val authResult = auth.signInWithCredential(firebaseCred).awaitResult()
                 val user = authResult.user
-                    ?: return Result.failure(IllegalStateException("Google sign-in returned no user"))
+                    ?: return Result.failure(IllegalStateException("Google sign-in returned no user."))
                 ensureUserBootstrap(user)
                 Result.success(user)
             } else {
-                Result.failure(IllegalStateException("Unsupported credential type"))
+                Result.failure(IllegalStateException("Unsupported credential type."))
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: NoCredentialException) {
+            Log.d(TAG, "Auto sign-in found no previously authorized Google account")
             Result.failure(e)
         } catch (e: GetCredentialCancellationException) {
+            Log.w(TAG, "Auto sign-in cancelled or dismissed: ${e.message}")
             Result.failure(e)
         } catch (e: Exception) {
+            Log.w(TAG, "Auto sign-in failed: ${e.javaClass.simpleName}: ${e.message}")
             Result.failure(e)
         }
     }
 
     suspend fun signInWithGoogle(
-        activity: Activity,
-        preferredHandle: String? = null
+        context: Context,
+        preferredHandle: String? = null,
+        preferredDisplayName: String? = null
     ): Result<FirebaseUser> {
+        val activity = context.findActivity()
+            ?: return Result.failure(IllegalStateException("Could not open Google Sign-In window. Please restart the app and try again."))
+        val webClientId = readWebClientId(activity)
+            ?: return Result.failure(IllegalStateException("Google Sign-In is not configured (missing default_web_client_id)."))
+
+        val cleanHandle = preferredHandle?.let { sanitizeHandleInput(it) }?.takeIf { it.isNotBlank() }
+        if (cleanHandle != null && !HANDLE_REGEX.matches(cleanHandle)) {
+            return Result.failure(
+                IllegalArgumentException("User ID (@handle) must be 2–32 characters using letters, numbers, '.', '_' or '-'.")
+            )
+        }
+        val cleanDisplayName = preferredDisplayName?.trim()?.take(60)?.ifBlank { null }
+
+        // Save before launching Credential Manager / signInWithCredential so MainActivity bootstrap receives them
+        // even if AuthStateListener immediately unmounts AuthScreen.
+        pendingPreferredHandle = cleanHandle
+        pendingDisplayName = cleanDisplayName
+
         return try {
             val credentialManager = CredentialManager.create(activity)
-            val signInOption = GetSignInWithGoogleOption.Builder(
-                activity.getString(R.string.default_web_client_id)
-            ).build()
+            val signInOption = GetSignInWithGoogleOption.Builder(webClientId).build()
             val request = GetCredentialRequest.Builder()
                 .addCredentialOption(signInOption)
                 .build()
@@ -121,18 +251,42 @@ class OrbynCloudRepository(
                 val firebaseCred = GoogleAuthProvider.getCredential(googleCred.idToken, null)
                 val authResult = auth.signInWithCredential(firebaseCred).awaitResult()
                 val user = authResult.user
-                    ?: return Result.failure(IllegalStateException("Google sign-in returned no user"))
-                ensureUserBootstrap(user, preferredHandle)
+                    ?: run {
+                        pendingPreferredHandle = null
+                        pendingDisplayName = null
+                        return Result.failure(IllegalStateException("Google sign-in returned no user."))
+                    }
+                ensureUserBootstrap(
+                    firebaseUser = user,
+                    preferredHandle = cleanHandle,
+                    preferredDisplayName = cleanDisplayName
+                )
                 Result.success(user)
             } else {
-                Result.failure(IllegalStateException("Unsupported Google credential"))
+                pendingPreferredHandle = null
+                pendingDisplayName = null
+                Result.failure(IllegalStateException("Unsupported Google credential type."))
             }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: GetCredentialCancellationException) {
+            pendingPreferredHandle = null
+            pendingDisplayName = null
+            Log.w(TAG, "Google Sign-In cancelled or dismissed: ${e.message}", e)
+            Result.failure(IllegalStateException(mapCredentialError(e), e))
         } catch (e: Exception) {
-            Result.failure(e)
+            pendingPreferredHandle = null
+            pendingDisplayName = null
+            Log.e(TAG, "Google Sign-In failed: ${e.javaClass.simpleName}: ${e.message}", e)
+            Result.failure(IllegalStateException(mapCredentialError(e), e))
         }
     }
 
     suspend fun signOut(context: Context) = withContext(NonCancellable) {
+        pendingPreferredHandle = null
+        pendingDisplayName = null
+        _lastBootstrapNotice.value = null
+        _pendingWelcomeProfile.value = null
         auth.signOut()
         try {
             CredentialManager.create(context).clearCredentialState(ClearCredentialStateRequest())
@@ -143,17 +297,23 @@ class OrbynCloudRepository(
 
     suspend fun ensureUserBootstrap(
         firebaseUser: FirebaseUser,
-        preferredHandle: String? = null
-    ): Result<UserProfileDoc> {
+        preferredHandle: String? = null,
+        preferredDisplayName: String? = null
+    ): Result<UserProfileDoc> = bootstrapMutex.withLock {
         val uid = firebaseUser.uid
         val userPath = "users/$uid"
+        val effectiveHandle = preferredHandle?.let { sanitizeHandleInput(it) }?.ifBlank { null }
+            ?: pendingPreferredHandle
+        val effectiveDisplayName = preferredDisplayName?.trim()?.take(60)?.ifBlank { null }
+            ?: pendingDisplayName
+
         return try {
             val userSnap = firestore.collection("users").document(uid).get().awaitResult()
             if (userSnap.exists()) {
                 val existing = userSnap.toObject(UserProfileDoc::class.java)
                 if (existing != null) {
                     val handleSnap = firestore.collection("handles").document(existing.username).get().awaitResult()
-                    if (!handleSnap.exists()) {
+                    if (!handleSnap.exists() && existing.username.isNotBlank()) {
                         val handleMap = hashMapOf(
                             "uid" to uid,
                             "name" to existing.name,
@@ -165,13 +325,17 @@ class OrbynCloudRepository(
                         )
                         firestore.collection("handles").document(existing.username).set(handleMap).awaitResult()
                     }
+                    pendingPreferredHandle = null
+                    pendingDisplayName = null
                     return Result.success(existing)
                 }
             }
 
-            val displayName = firebaseUser.displayName?.trim()?.take(60)?.ifBlank { null } ?: "Orbyn Member"
+            val displayName = effectiveDisplayName
+                ?: firebaseUser.displayName?.trim()?.take(60)?.ifBlank { null }
+                ?: "Orbyn Member"
             val avatarUrl = firebaseUser.photoUrl?.toString()?.take(600) ?: DEFAULT_AVATAR_URL
-            val rawBase = (preferredHandle?.trim()?.removePrefix("@")?.ifBlank { null }
+            val rawBase = (effectiveHandle
                 ?: firebaseUser.email?.substringBefore("@")
                 ?: displayName)
                 .lowercase()
@@ -180,9 +344,11 @@ class OrbynCloudRepository(
                 .let { if (it.length < 2) "orbyn_${uid.take(6).lowercase()}" else it }
 
             var chosenHandle = rawBase
+            var wasHandleTaken = false
             val existingHandleSnap = firestore.collection("handles").document(chosenHandle).get().awaitResult()
             if (existingHandleSnap.exists() && existingHandleSnap.getString("uid") != uid) {
                 chosenHandle = "${rawBase.take(22)}_${uid.take(5).lowercase()}"
+                wasHandleTaken = true
             }
 
             val handleData = hashMapOf(
@@ -221,9 +387,23 @@ class OrbynCloudRepository(
                     bio = "Your inner orbit on ORBYN",
                     statusText = "✨ In my close circle"
                 )
+
+            pendingPreferredHandle = null
+            pendingDisplayName = null
+            if (effectiveHandle.isNullOrBlank() || wasHandleTaken) {
+                _pendingWelcomeProfile.value = created
+                if (wasHandleTaken) {
+                    _lastBootstrapNotice.value = "@$rawBase is taken — you can pick a different username anytime!"
+                }
+            } else {
+                _lastBootstrapNotice.value = "Welcome to ORBYN, $displayName! You're @$chosenHandle."
+            }
             Result.success(created)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             FirestoreErrorHandler.logError(e, OperationType.WRITE, userPath)
+            _lastBootstrapNotice.value = "Couldn't finish setting up your profile. Please try again."
             Result.failure(e)
         }
     }
@@ -397,6 +577,8 @@ class OrbynCloudRepository(
             )
             firestore.collection("circle_requests").document(reqId).set(data).awaitResult()
             Result.success("Circle request sent to @${target.username}")
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             FirestoreErrorHandler.logError(e, OperationType.WRITE, "circle_requests")
             Result.failure(e)
@@ -460,6 +642,8 @@ class OrbynCloudRepository(
                 convRef.set(convData).awaitResult()
             }
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             FirestoreErrorHandler.logError(e, OperationType.UPDATE, "circle_requests/${req.id}")
             Result.failure(e)
@@ -489,6 +673,8 @@ class OrbynCloudRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).awaitResult()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             FirestoreErrorHandler.logError(e, OperationType.UPDATE, "users/$uid")
         }
@@ -499,6 +685,8 @@ class OrbynCloudRepository(
             requireUserId()
             firestore.collection("circle_requests").document(requestId).delete().awaitResult()
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             FirestoreErrorHandler.logError(e, OperationType.DELETE, "circle_requests/$requestId")
             Result.failure(e)
@@ -515,6 +703,8 @@ class OrbynCloudRepository(
                 )
             ).awaitResult()
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             FirestoreErrorHandler.logError(e, OperationType.UPDATE, "users")
             Result.failure(e)
@@ -574,6 +764,8 @@ class OrbynCloudRepository(
             )
             msgRef.set(introMsgData).awaitResult()
             Result.success(convRef.id)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             FirestoreErrorHandler.logError(e, OperationType.CREATE, "conversations")
             Result.failure(e)
@@ -625,6 +817,8 @@ class OrbynCloudRepository(
                 )
             ).awaitResult()
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             FirestoreErrorHandler.logError(e, OperationType.CREATE, "conversations/${conversation.id}/messages")
             Result.failure(e)
@@ -657,6 +851,8 @@ class OrbynCloudRepository(
                 )
             ).awaitResult()
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             FirestoreErrorHandler.logError(e, OperationType.UPDATE, "conversations/$conversationId")
             Result.failure(e)
@@ -687,6 +883,8 @@ class OrbynCloudRepository(
                 )
             ).awaitResult()
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             FirestoreErrorHandler.logError(e, OperationType.UPDATE, "conversations/$conversationId")
             Result.failure(e)
@@ -728,6 +926,8 @@ class OrbynCloudRepository(
             )
             postRef.set(data).awaitResult()
             Result.success(postRef.id)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             FirestoreErrorHandler.logError(e, OperationType.CREATE, "posts")
             Result.failure(e)
@@ -750,6 +950,8 @@ class OrbynCloudRepository(
                 )
             ).awaitResult()
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             FirestoreErrorHandler.logError(e, OperationType.UPDATE, "posts/$postId")
             Result.failure(e)
@@ -782,6 +984,8 @@ class OrbynCloudRepository(
             )
             commentRef.set(data).awaitResult()
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             FirestoreErrorHandler.logError(e, OperationType.CREATE, "posts/$postId/comments")
             Result.failure(e)
@@ -862,6 +1066,8 @@ class OrbynCloudRepository(
             ).awaitResult()
 
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             FirestoreErrorHandler.logError(e, OperationType.UPDATE, "users")
             Result.failure(e)
@@ -877,6 +1083,8 @@ class OrbynCloudRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).awaitResult()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             FirestoreErrorHandler.logError(e, OperationType.UPDATE, "users")
         }

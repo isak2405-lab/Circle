@@ -12,6 +12,17 @@
     <string name="new_group_title">Create Circle Group</string>
     <string name="send_request_title">Send Circle Request</string>
     <string name="continue_with_google">Continue with Google</string>
-    <string name="google_signin_subtitle">Sign in once with your Google account to sync your 12-person Close Circle, @handle requests, and group chats across devices.</string>
+    <string name="google_signin_subtitle">New here? We\'ll create your account automatically. Already have one? You\'ll sign right back in.</string>
+    <string name="auth_welcome_title">Welcome to ORBYN</string>
+    <string name="auth_welcome_tagline">A quiet, private space for your closest friends.</string>
+    <string name="auth_customize_prompt">Want a custom name or @username?</string>
+    <string name="auth_display_name_label">Your name</string>
+    <string name="auth_display_name_placeholder">e.g. Alex Vance</string>
+    <string name="auth_handle_label">Choose a username</string>
+    <string name="auth_handle_placeholder">e.g. alex</string>
+    <string name="auth_handle_helper">Optional — friends find you with @username</string>
+    <string name="auth_handle_invalid">Please use at least 2 letters or numbers.</string>
+    <string name="auth_auto_checking">Checking saved sign-in...</string>
+    <string name="auth_footer_note">Just you and up to 12 close friends • Private &amp; ad-free</string>
     <string name="cloud_sync_active">Live Cloud Sync</string>
 </resources>

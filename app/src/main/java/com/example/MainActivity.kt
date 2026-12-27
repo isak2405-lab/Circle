@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -36,6 +38,7 @@ import com.example.data.remote.OrbynCloudRepository
 import com.example.ui.CircleViewModel
 import com.example.ui.Screen
 import com.example.ui.components.CircleBottomBar
+import com.example.ui.components.WelcomeSetupDialog
 import com.example.ui.screens.*
 import com.example.ui.theme.CircleTheme
 import com.example.ui.theme.OrbynTheme
@@ -126,7 +129,10 @@ class MainActivity : ComponentActivity() {
                                     cloudRepository.ensureUserBootstrap(fbUser)
                                 }
                             }
-                            CircleApp(viewModel = viewModel)
+                            CircleApp(
+                                viewModel = viewModel,
+                                cloudRepository = cloudRepository
+                            )
                         }
                     }
                 }
@@ -139,11 +145,37 @@ class MainActivity : ComponentActivity() {
 fun CircleApp(
     viewModel: CircleViewModel = viewModel(
         factory = CircleViewModel.provideFactory(LocalContext.current)
-    )
+    ),
+    cloudRepository: OrbynCloudRepository? = null
 ) {
     val currentScreen by viewModel.currentScreen.collectAsStateWithLifecycle()
     val conversations by viewModel.conversations.collectAsStateWithLifecycle()
     val unreadMessages = conversations.sumOf { it.unreadCount }
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    if (cloudRepository != null) {
+        val bootstrapNotice by cloudRepository.lastBootstrapNotice.collectAsStateWithLifecycle()
+        val welcomeProfile by cloudRepository.pendingWelcomeProfile.collectAsStateWithLifecycle()
+        LaunchedEffect(bootstrapNotice) {
+            val msg = bootstrapNotice ?: return@LaunchedEffect
+            snackbarHostState.showSnackbar(msg)
+            cloudRepository.clearBootstrapNotice()
+        }
+        welcomeProfile?.let { newProfile ->
+            WelcomeSetupDialog(
+                profile = newProfile,
+                cloudRepository = cloudRepository,
+                onDone = { msg ->
+                    cloudRepository.dismissWelcomeProfile()
+                    snackbarHostState.currentSnackbarData?.dismiss()
+                    cloudRepository.showBootstrapNotice(msg)
+                },
+                onSkip = {
+                    cloudRepository.dismissWelcomeProfile()
+                }
+            )
+        }
+    }
 
     val isPrimaryTab = currentScreen is Screen.Feed ||
             currentScreen is Screen.Explore ||
@@ -154,6 +186,7 @@ fun CircleApp(
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         bottomBar = {
             if (isPrimaryTab) {
                 CircleBottomBar(
@@ -251,7 +284,10 @@ fun CircleApp(
                     )
                 }
                 is Screen.Auth -> {
-                    AuthScreen(viewModel = viewModel)
+                    AuthScreen(
+                        viewModel = viewModel,
+                        cloudRepository = cloudRepository
+                    )
                 }
             }
         }
