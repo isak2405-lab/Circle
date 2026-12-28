@@ -3,7 +3,10 @@ package com.example.data.remote
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.PackageManager
+import android.os.Build
 import android.util.Log
+import java.security.MessageDigest
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
@@ -97,6 +100,9 @@ class OrbynCloudRepository(
     private val _pendingWelcomeProfile = MutableStateFlow<UserProfileDoc?>(null)
     val pendingWelcomeProfile: StateFlow<UserProfileDoc?> = _pendingWelcomeProfile.asStateFlow()
 
+    private val _lastAuthErrorDetail = MutableStateFlow<String?>(null)
+    val lastAuthErrorDetail: StateFlow<String?> = _lastAuthErrorDetail.asStateFlow()
+
     fun clearBootstrapNotice() {
         _lastBootstrapNotice.value = null
     }
@@ -107,6 +113,10 @@ class OrbynCloudRepository(
 
     fun showBootstrapNotice(message: String) {
         _lastBootstrapNotice.value = message
+    }
+
+    fun clearAuthErrorDetail() {
+        _lastAuthErrorDetail.value = null
     }
 
     fun requireUserId(): String =
@@ -130,8 +140,64 @@ class OrbynCloudRepository(
         }
     }
 
+    @Suppress("DEPRECATION")
+    private fun getInstalledSha1(ctx: Context): String? {
+        return try {
+            val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val info = ctx.packageManager.getPackageInfo(
+                    ctx.packageName,
+                    PackageManager.GET_SIGNING_CERTIFICATES
+                )
+                info.signingInfo?.let { signingInfo ->
+                    if (signingInfo.hasMultipleSigners()) signingInfo.apkContentsSigners
+                    else signingInfo.signingCertificateHistory
+                }
+            } else {
+                val info = ctx.packageManager.getPackageInfo(
+                    ctx.packageName,
+                    PackageManager.GET_SIGNATURES
+                )
+                info.signatures
+            }
+            val cert = signatures?.firstOrNull()?.toByteArray() ?: return null
+            val digest = MessageDigest.getInstance("SHA-1").digest(cert)
+            digest.joinToString(":") { "%02X".format(it) }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun buildErrorDetail(ctx: Context, e: Exception): String {
+        val codePart = when (e) {
+            is FirebaseAuthException -> " [${e.errorCode}]"
+            is GetCredentialCustomException -> " [${e.type}]"
+            is GetCredentialException -> " [${e.type}]"
+            else -> ""
+        }
+        val msg = when (e) {
+            is GetCredentialException -> e.errorMessage?.toString() ?: e.message
+            else -> e.message
+        }.orEmpty().trim().take(180)
+        val sha1 = getInstalledSha1(ctx)
+        return buildString {
+            append(e.javaClass.simpleName)
+            append(codePart)
+            if (msg.isNotBlank()) append(": ").append(msg)
+            if (sha1 != null) append("\nApp SHA-1: ").append(sha1)
+            append("\nPackage: ").append(ctx.packageName)
+        }
+    }
+
     private fun mapCredentialError(e: Exception): String {
-        val raw = e.message.orEmpty()
+        val raw = buildString {
+            append(e.message.orEmpty())
+            if (e is GetCredentialException) {
+                append(' ')
+                append(e.type)
+                append(' ')
+                append(e.errorMessage?.toString().orEmpty())
+            }
+        }
         val isConfigError = raw.contains("DEVELOPER_ERROR", ignoreCase = true) ||
             raw.contains("10:", ignoreCase = false) ||
             raw.contains("reauth", ignoreCase = true) ||
@@ -143,7 +209,7 @@ class OrbynCloudRepository(
         return when {
             e is GetCredentialCancellationException ->
                 if (isConfigError) {
-                    "We couldn't verify this app with Google. If you installed from Google Play, please make sure the Play App Signing SHA-1 is added in Firebase Console."
+                    "We couldn't verify this app with Google. Check that the App SHA-1 below is added to Firebase Console and that the OAuth consent screen allows your account."
                 } else {
                     "Sign-in was closed. Tap Continue with Google whenever you're ready."
                 }
@@ -154,9 +220,9 @@ class OrbynCloudRepository(
             e is FirebaseNetworkException ->
                 "No internet connection. Please check your Wi-Fi or mobile data and try again."
             e is FirebaseAuthException ->
-                "We couldn't sign you in right now. Please try again in a moment."
+                "We couldn't sign you in right now (${e.errorCode}). Please try again in a moment."
             isConfigError ->
-                "We couldn't verify this app with Google. If you installed from Google Play, please make sure the Play App Signing SHA-1 is added in Firebase Console."
+                "We couldn't verify this app with Google. Check that the App SHA-1 below is added to Firebase Console and that the OAuth consent screen allows your account."
             e is GetCredentialCustomException ->
                 "Something went wrong with Google Sign-In. Please try again."
             e is GetCredentialException ->
@@ -235,6 +301,7 @@ class OrbynCloudRepository(
         // even if AuthStateListener immediately unmounts AuthScreen.
         pendingPreferredHandle = cleanHandle
         pendingDisplayName = cleanDisplayName
+        _lastAuthErrorDetail.value = null
 
         return try {
             val credentialManager = CredentialManager.create(activity)
@@ -265,6 +332,7 @@ class OrbynCloudRepository(
             } else {
                 pendingPreferredHandle = null
                 pendingDisplayName = null
+                _lastAuthErrorDetail.value = "Unsupported credential type: ${credential.type}"
                 Result.failure(IllegalStateException("Unsupported Google credential type."))
             }
         } catch (e: CancellationException) {
@@ -272,12 +340,14 @@ class OrbynCloudRepository(
         } catch (e: GetCredentialCancellationException) {
             pendingPreferredHandle = null
             pendingDisplayName = null
-            Log.w(TAG, "Google Sign-In cancelled or dismissed: ${e.message}", e)
+            _lastAuthErrorDetail.value = buildErrorDetail(activity, e)
+            Log.w(TAG, "Google Sign-In cancelled or dismissed: ${_lastAuthErrorDetail.value}", e)
             Result.failure(IllegalStateException(mapCredentialError(e), e))
         } catch (e: Exception) {
             pendingPreferredHandle = null
             pendingDisplayName = null
-            Log.e(TAG, "Google Sign-In failed: ${e.javaClass.simpleName}: ${e.message}", e)
+            _lastAuthErrorDetail.value = buildErrorDetail(activity, e)
+            Log.e(TAG, "Google Sign-In failed: ${_lastAuthErrorDetail.value}", e)
             Result.failure(IllegalStateException(mapCredentialError(e), e))
         }
     }
@@ -287,6 +357,7 @@ class OrbynCloudRepository(
         pendingDisplayName = null
         _lastBootstrapNotice.value = null
         _pendingWelcomeProfile.value = null
+        _lastAuthErrorDetail.value = null
         auth.signOut()
         try {
             CredentialManager.create(context).clearCredentialState(ClearCredentialStateRequest())
